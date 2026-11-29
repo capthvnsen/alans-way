@@ -22,7 +22,7 @@ test('the first step names the two ways setup can start', () => {
   assert.equal(ONBOARDING_PREREQUISITES.title, 'Before you start');
   assert.equal(ONBOARDING_PREREQUISITES.intro, 'You need one of these before setup can connect this computer.');
   assert.match(ONBOARDING_PREREQUISITES.server, /^Your own Hermes server: a computer already running Hermes/);
-  assert.match(ONBOARDING_PREREQUISITES.server, /over SSH or Tailscale\.$/);
+  assert.match(ONBOARDING_PREREQUISITES.server, /over SSH at its literal Tailscale IP address\.$/);
   assert.equal(ONBOARDING_PREREQUISITES.claim, 'A claim code from openalan.com for a hosted bot.');
   assert.equal(ONBOARDING_PREREQUISITES.serverGuide, 'Read the setup steps');
   assert.equal(ONBOARDING_PREREQUISITES.serverPath, 'Use my own server');

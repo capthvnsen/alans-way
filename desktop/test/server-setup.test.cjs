@@ -27,6 +27,21 @@ test('setup rejects malformed key blobs, options, control characters and extra l
   }
 });
 
+
+test('a strict setup plan with a MagicDNS computer name gets the IP repair instructions', () => {
+  const { spawnSync } = require('node:child_process');
+  const script = `const assert = require('node:assert/strict');
+    const { parseSetupPlan } = require('./src/server-setup.cjs');
+    const plan = { repoRef: 'a'.repeat(40), desktopRef: 'b'.repeat(40), args: ['--bot-id', '123456789', '--mac-ssh', 'you@computer.tail1234.ts.net', '--host-os', 'mac', '--timezone', 'UTC', '--bind', '--proactive', 'yes'] };
+    assert.throws(() => parseSetupPlan(JSON.stringify(plan)), (error) => {
+      assert.ok(error.message.includes("Use a literal Tailscale IP address, not a .ts.net name. Run 'tailscale ip -4' on the computer"), error.message);
+      assert.ok(error.message.includes('Ask your bot to correct the plan.'), error.message);
+      return true;
+    });`;
+  const result = spawnSync(process.execPath, ['-e', script], { cwd: require('node:path').join(__dirname, '..'), env: { ...process.env, HERMES_WORKSPACE_REQUIRE_TAILNET: '1' }, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+});
+
 test('a reviewed setup plan runs over pinned SSH outside the gateway', async () => {
   const calls = [];
   const setup = createServerSetup({ run: async (...args) => { calls.push(args); return { code: 0, out: 'setup: fixture passed\nRestarting the gateway in 10s, detached', err: '' }; } });

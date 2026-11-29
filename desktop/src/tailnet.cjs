@@ -19,6 +19,18 @@ function isTailnetHost(value) {
 // A Tailscale Serve name: ASCII labels under ts.net. Not the bare domain, no trailing dot, no punycode.
 const isServeName = (host) => /^(?:(?!xn--)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+ts\.net$/.test(host);
 
+function tailscaleIpHelp(machine = 'the machine you are connecting to') {
+  return `Use a literal Tailscale IP address, not a .ts.net name. Run 'tailscale ip -4' on ${machine} and use the 100.x.y.z address it prints.`;
+}
+
+// Strict mode does no DNS: a MagicDNS-looking SSH target gets the repair
+// instructions, while every other invalid target keeps its caller's error.
+function sshTailscaleNameError(value, machine) {
+  if (!requireTailnet) return '';
+  const host = String(value || '').replace(/^[^@]*@/, '').replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '');
+  return isServeName(host) ? tailscaleIpHelp(machine) : '';
+}
+
 // serveName: also accept an https/wss Tailscale Serve name, for a backend that answers only its public name.
 // Callers that dial a raw tailnet host (desktop viewer, noVNC) leave it off.
 function tailnetUrl(url, serveName = false) {
@@ -44,4 +56,4 @@ function hermesWebappUrl(value) {
 }
 
 const SSH_OPTIONS = requireTailnet ? ['-F', 'none', '-o', 'ProxyCommand=none', '-o', 'ProxyJump=none', '-o', 'CanonicalizeHostname=no'] : [];
-module.exports = { requireTailnet, isTailnetAddress, isTailnetHost, isServeName, tailnetUrl, hermesWebappUrl, SSH_OPTIONS };
+module.exports = { requireTailnet, isTailnetAddress, isTailnetHost, isServeName, sshTailscaleNameError, tailnetUrl, hermesWebappUrl, SSH_OPTIONS };

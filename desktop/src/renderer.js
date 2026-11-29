@@ -840,14 +840,15 @@ function renderOnboarding(show) {
       button('Copy prompt', 'primary-button', async () => { if (typeof await command('agent-prompt', { botId: state.selectedBotId }) === 'string') toast('Prompt copied. Paste it to your Hermes bot.'); }));
   } else {
     card.append(element('h2', '', 'Finish the connection'),
-      element('p', 'settings-note', `Your agent will send you one command. ${windows ? 'Open PowerShell as Administrator' : 'Open Terminal'}, paste it, and send back what it prints. Your agent then tells you the two addresses below.`));
+      element('p', 'settings-note', `Your agent will send you one command. ${windows ? 'Open PowerShell as Administrator' : 'Open Terminal'}, paste it, and send back what it prints. Your agent then tells you the two addresses below.`),
+      element('p', 'settings-note', 'Use literal Tailscale IP addresses, not .ts.net names. On each machine run tailscale ip -4 and use the 100.x.y.z address it prints, as you@100.x.y.z.'));
     const field = (id, label, placeholder, value) => {
       const wrap = element('div', 'field'), lab = element('label', '', label), input = element('input');
       lab.htmlFor = id; input.id = id; input.placeholder = placeholder; input.value = value || ''; input.autocomplete = 'off';
       wrap.append(lab, input); card.append(wrap); return input;
     };
-    const vps = field('ob-vps-ssh-host', 'Agent machine SSH address', 'you@your-vps', state.vpsBrowser?.sshHost);
-    const mine = field('ob-mac-ssh-host', `This ${windows ? 'PC' : 'Mac'}’s SSH address`, windows ? 'you@mypc' : 'you@mymac', state.macSshHost);
+    const vps = field('ob-vps-ssh-host', 'Agent machine SSH address', 'you@100.x.y.z', state.vpsBrowser?.sshHost);
+    const mine = field('ob-mac-ssh-host', `This ${windows ? 'PC' : 'Mac'}’s SSH address`, 'you@100.x.y.z', state.macSshHost);
     const results = element('div', 'checklist hidden');
     const checkButton = button('Check setup', 'secondary-button', async () => {
       if (!await command('settings', { macSshHost: mine.value.trim(), vpsBrowser: { ...state.vpsBrowser, sshHost: vps.value.trim() } })) return;
@@ -891,9 +892,9 @@ function renderCloudOnboarding(card, actions, cloud) {
       if (cloud.diy && result?.ok && !result.cancelled) await go('model');
     };
     if (cloud.diy) {
-      card.append(element('h2', '', 'Use your own server'), element('p', 'settings-note', 'Enter the SSH address of the machine that will run your agent.'));
+      card.append(element('h2', '', 'Use your own server'), element('p', 'settings-note', 'Enter the server SSH address as user@100.x.y.z, using the literal Tailscale IP printed by tailscale ip -4 on the server. A .ts.net name is not accepted.'));
       const field = element('div', 'field'), lab = element('label', '', 'Server SSH address'); lab.htmlFor = 'ob-diy-host';
-      input = element('input'); input.id = 'ob-diy-host'; input.placeholder = 'you@your-server'; input.autocomplete = 'off'; input.value = state.vpsBrowser?.sshHost || '';
+      input = element('input'); input.id = 'ob-diy-host'; input.placeholder = 'you@100.x.y.z'; input.autocomplete = 'off'; input.value = state.vpsBrowser?.sshHost || '';
       field.append(lab, input); card.append(field);
       actions.append(button('Back', 'secondary-button', () => command('cloud-diy', { off: true })),
         button('Connect', 'primary-button', () => check({ host: input.value.trim() })));
@@ -1951,10 +1952,11 @@ function mountAgentSetup(body) {
   continuation.onclick = () => { advanced.details.open = true; local.focus(); };
   const advanced = settingsConnectionDetails(body, 'settings-agent-details', 'Addresses and manual setup', /ssh|address|manual|command|update|wizard|cloud|gateway|tailscale/i);
   advanced.content.append(element('p', 'settings-note', 'Follow the agent’s restart instructions. Its final report should include installed revisions, checks, warnings and unfinished steps. Enter its verified server and computer SSH addresses, Save addresses, then Check saved path (SSH only). Follow its browser task to verify setup.'));
-  const vps = settingsField(advanced.content, 'vps-ssh-host', 'Agent machine SSH address', state.vpsBrowser?.sshHost, 'you@your-agent-machine');
-  const broker = settingsField(advanced.content, 'vps-broker-ssh-host', 'Browser broker SSH address (after separate OS user is provisioned)', state.vpsBrowser?.brokerSshHost, 'broker@tailnet-address');
+  const vps = settingsField(advanced.content, 'vps-ssh-host', 'Agent machine SSH address', state.vpsBrowser?.sshHost, 'you@100.x.y.z');
+  const broker = settingsField(advanced.content, 'vps-broker-ssh-host', 'Browser broker SSH address (after separate OS user is provisioned)', state.vpsBrowser?.brokerSshHost, 'broker@100.x.y.z');
   advanced.content.append(element('p', 'settings-note', 'An empty broker address keeps the existing legacy shared login; it does not isolate bots. Provision a separate broker account before selecting it. A selected broker never falls back to the agent login.'));
-  const local = settingsField(advanced.content, 'mac-ssh-host', 'This computer’s SSH address', state.macSshHost, 'you@your-computer');
+  const local = settingsField(advanced.content, 'mac-ssh-host', 'This computer’s SSH address', state.macSshHost, 'you@100.x.y.z');
+  advanced.content.append(element('p', 'settings-note', 'Use literal Tailscale IP addresses, not .ts.net names: run tailscale ip -4 on each machine and enter the 100.x.y.z answer as user@100.x.y.z.'));
   advanced.content.append(element('p', 'settings-note', 'Use this computer’s address as reached from the trusted broker. Agent accounts must not have shell access to the human account. These addresses are shared by your bots; setup instructions are specific to the bot selected above.'));
   const save = settingsSaveFields(advanced.content, 'Save addresses', [local, vps, broker], () => ({ macSshHost: local.value.trim(), vpsBrowser: { ...state.vpsBrowser, sshHost: vps.value.trim(), brokerSshHost: broker.value.trim() } }), { success: 'Addresses saved. Check the saved path next.', draftScope: () => ['agent', reviewedBotId, state.hostLabel], saved: () => [state.macSshHost || '', state.vpsBrowser?.sshHost || '', state.vpsBrowser?.brokerSshHost || ''] }); save.id = 'settings-save-addresses';
   appendServerSetup(advanced.content, () => {

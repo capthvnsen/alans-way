@@ -4,7 +4,7 @@ const ONBOARDING_SETUP_GUIDE_URL = 'https://github.com/capthvnsen/alans-way/blob
 const ONBOARDING_PREREQUISITES = {
   title: 'Before you start',
   intro: 'You need one of these before setup can connect this computer.',
-  server: 'Your own Hermes server: a computer already running Hermes that you can reach over SSH or Tailscale.',
+  server: 'Your own Hermes server: a computer already running Hermes that you can reach over SSH at its literal Tailscale IP address.',
   serverGuide: 'Read the setup steps',
   serverPath: 'Use my own server',
   claim: 'A claim code from openalan.com for a hosted bot.',

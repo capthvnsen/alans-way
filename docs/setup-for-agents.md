@@ -17,9 +17,11 @@ and the PC-side check commands noted inline. When it is a Linux computer
 `--host-os linux` in stage 3. Everything else is identical.
 
 Everything runs over the user's Tailscale network. The VPS and the user's
-computer must be signed in to the same tailnet, and every SSH address you pass
-is a Tailscale name (`*.ts.net`) or IP (`100.64.0.0/10`). The connect scripts
-refuse any other address.
+computer must be signed in to the same tailnet. Every SSH address you save in
+the app or pass as `--mac-ssh` is a literal Tailscale IP (`100.64.0.0/10`):
+on each machine run `tailscale ip -4` and use the `100.x.y.z` address it
+prints. The connect scripts can verify a MagicDNS name (`*.ts.net`) for their
+own `--vps` input, but a name is not accepted in the app or setup plan.
 When Hermes runs on a macOS VM instead of a Linux VPS, see
 [macOS guest VM](mac-vm-guest.md) for the guest-side differences.
 
@@ -113,8 +115,9 @@ Expect `mac` or `windows` and a version number.
 
 The VPS drives the host browser through SSH, so the user's computer needs an
 SSH server — Remote Login on a Mac; the connect script installs OpenSSH Server
-on Windows — and a private network address the VPS can reach (Tailscale
-required: every SSH address is a tailnet name or IP).
+on Windows — and a private network address the VPS can reach. Use the
+computer's literal Tailscale IP: on the computer run `tailscale ip -4` and
+use the `100.x.y.z` address it prints.
 
 **Human step — tell them:**
 1. On a Mac: "Open System Settings → General → Sharing and turn on **Remote
@@ -254,7 +257,7 @@ desktop connection** in the app.
 | `Host key verification failed` | A host key is not pinned on the side that connects. Re-run the stage 2 `connect-mac.sh` line (pins the VPS on the Mac) and the `known_hosts` line on the VPS. |
 | Verify says `workspace_browser timeout …s is below 120s` | Long browser actions get cut off. Re-run stage 3 setup, or set `timeout: 120` on the block and restart the gateway. |
 | Bot opens tabs on the VPS while the Mac is awake | The Mac app is closed, or SSH from the VPS fails. Re-run the stage 2 check. On Windows and Linux, closing the app window hides it to the tray; use the tray icon's Show, and Quit only when you want the app stopped. |
-| A connect script says the address is not a Tailscale address | The VPS address must be a Tailscale name or `100.x.y.z` IP. On the VPS run `tailscale ip -4` and use that. |
+| A connect script says the address is not a Tailscale address | For the script's own `--vps` input use a Tailscale name or `100.x.y.z` IP. For the app, setup plan and `--mac-ssh`, use only the literal IP: on the machine run `tailscale ip -4` and use that. |
 | Desktop control fails on a Mac with "Accessibility is off" or "Screen Recording is off" | Grant both to Alan's Workspace (listed as `alans-way-localapp`) at the Mac itself, as in stage 1. After an app upgrade, switch them off and on again. |
 | Browser tool errors right after setup | The gateway is still running old code. `hermes gateway restart` (on a VPS without systemd, `supervisorctl signal USR1 <program>` for the program running `hermes gateway run`). |
 | `handoff_review_required` | A page moved between computers needs the human to check it, for example a login. Ask them. |

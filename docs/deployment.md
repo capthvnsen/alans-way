@@ -7,8 +7,10 @@ profile. It does not require a Hermes fork. Desktop packaging targets Apple
 Silicon Macs, Windows 10/11 x64 (`npm run package:win`) and Linux x64
 (`npm run package:linux`, installed by `scripts/connect-linux.sh`); Intel Mac
 distributions have not been verified. Your computer and the Hermes host must
-share a Tailscale network: every SSH address in this guide is a Tailscale name
-or IP. The Hermes side can also live
+share a Tailscale network. Every SSH address saved in the app or passed as
+`--mac-ssh` in this guide is a literal Tailscale IP: run `tailscale ip -4` on
+the machine and use the `100.x.y.z` address it prints, not a `.ts.net` name.
+The Hermes side can also live
 on a macOS VM (see [the macOS guest guide](mac-vm-guest.md)) instead of a
 Linux VPS.
 

@@ -3,6 +3,7 @@ const { spawn, execFile } = require('node:child_process');
 const { StringDecoder } = require('node:string_decoder');
 const fs = require('node:fs');
 const { isSshTarget } = require('./core.cjs');
+const { sshTailscaleNameError } = require('./tailnet.cjs');
 
 const quote = (value) => `'${String(value).replace(/'/g, `'\\''`)}'`;
 const size = (value, fallback, max) => Number.isInteger(value) ? Math.min(max, Math.max(2, value)) : fallback;
@@ -16,7 +17,7 @@ const killProcessGroup = (pid, kill = process.kill) => { if (Number.isInteger(pi
 // The program waits for one line back on fd 3, so the pane's real size can be applied before its startup files draw anything.
 function terminalCommand({ platform = process.platform, env = process.env, sshHost = '', sshOptions = [], cols, rows, exists = fs.existsSync } = {}) {
   if (platform === 'win32') return { unavailable: 'Terminal is not available on Windows yet.' };
-  if (sshHost && !isSshTarget(sshHost)) return { unavailable: 'The saved SSH address is not valid.' };
+  if (sshHost && !isSshTarget(sshHost)) return { unavailable: sshTailscaleNameError(sshHost, 'the server') || 'The saved SSH address is not valid. Re-enter it as user@Tailscale-IP.' };
   const program = sshHost ? ['ssh', '-tt', ...sshOptions, '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=accept-new', '--', sshHost] : [userShell(env, exists), '-l'];
   const inner = ['/bin/sh', '-c', 'stty cols "$1" rows "$2"; tty >&3; read -r _ <&3; shift 2; "$@"; echo done >&3', 'sh', String(size(cols, 80, 500)), String(size(rows, 24, 200)), ...program];
   const script = platform === 'darwin' ? ['-q', '/dev/null', ...inner] : ['-qfc', inner.map(quote).join(' '), '/dev/null'];

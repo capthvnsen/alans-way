@@ -96,10 +96,10 @@ Start with its [installation guide](https://github.com/capthvnsen/alans-way-agen
 ```sh
 git clone https://github.com/capthvnsen/alans-way-agents.git
 cd alans-way-agents
-./setup.sh --bot-id YOUR_NUMERIC_BOT_ID --mac-ssh you@your-computer.YOUR_TAILNET.ts.net --restart
+./setup.sh --bot-id YOUR_NUMERIC_BOT_ID --mac-ssh you@100.x.y.z --restart
 ```
 
-This configures the gateway and may install services/restart it; review the install guide first. The default plugin paths are `~/.hermes/plugins/alans-way/` and `~/.hermes/plugins/alans-way-computer/`; profiles may use a different `HERMES_HOME`. Install Workspace for a local browser and CU MCP for tools. The plugin supplies Hermes-specific hooks, check-ins, and routing; the shared spec defines persona, voice, proactivity, and identity for both plugin products.
+For `--mac-ssh`, use the computer's literal Tailscale IPv4 address: run `tailscale ip -4` on that computer and use the `100.x.y.z` address it prints, not a `.ts.net` name. This configures the gateway and may install services/restart it; review the install guide first. The default plugin paths are `~/.hermes/plugins/alans-way/` and `~/.hermes/plugins/alans-way-computer/`; profiles may use a different `HERMES_HOME`. Install Workspace for a local browser and CU MCP for tools. The plugin supplies Hermes-specific hooks, check-ins, and routing; the shared spec defines persona, voice, proactivity, and identity for both plugin products.
 
 [Agent setup](docs/setup-for-agents.md) · [multi-profile identity](docs/agent-setup.md) · [updates](docs/update-for-agents.md)
 
