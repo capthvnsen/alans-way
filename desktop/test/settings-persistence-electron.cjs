@@ -18,7 +18,8 @@ process.env.HERMES_WORKSPACE_ALLOW_LOOPBACK = '1';
 app.getVersion = () => JSON.parse(fs.readFileSync(path.join(snapshot, 'package.json'), 'utf8')).version;
 const prefsFile = path.join(profile, 'preferences.json');
 const originalRead = fs.readFileSync.bind(fs), originalRename = fs.renameSync.bind(fs);
-const initial = { onboarded:true, bots:[{id:'101',name:'Fixture Alpha',username:'fixture_alpha_bot'},{id:'202',name:'Fixture Beta',username:'fixture_beta_bot'}], order:['101','202'], hidden:[], selectedBotId:'101', macSshHost:`fixture@${fixtureTailnet}`, vpsBrowser:{sshHost:`fixture@${fixtureTailnet}`,scriptPath:'',sudo:false}, remoteUrl:`http://${fixtureTailnet}/server-a:6080/vnc.html`, remotePlatform:'linux', autoOpenLinks:true,autoTakeover:true,preview:false, savedTabs:[], lastVersion:'0.21.6' };
+const validRemoteUrl=`http://${fixtureTailnet}/server-a:6080/vnc.html`, pausedRemoteUrl='http://203.0.113.7/vnc.html';
+const initial = { onboarded:true, bots:[{id:'101',name:'Fixture Alpha',username:'fixture_alpha_bot'},{id:'202',name:'Fixture Beta',username:'fixture_beta_bot'}], order:['101','202'], hidden:[], selectedBotId:'101', macSshHost:`fixture@${fixtureTailnet}`, vpsBrowser:{sshHost:`fixture@${fixtureTailnet}`,scriptPath:'',sudo:false}, remoteUrl:pausedRemoteUrl, remotePlatform:'linux', autoOpenLinks:true,autoTakeover:true,preview:false, savedTabs:[], lastVersion:'0.21.6' };
 fs.writeFileSync(prefsFile, JSON.stringify(initial));
 const output = { mode:process.env.SETTINGS_PERSISTENCE_PHASE||'target', snapshot, started:new Date().toISOString(), provenance:{}, boundary:[], attempts:[], assertions:[], transitions:[], diskWrites:[], dispatches:[], stateReads:[], publications:[], responsiveness:[], screenshots:[] };
 for (const f of ['src/main.cjs','src/preload.cjs','src/preload.bundle.cjs','src/index.html','src/renderer.js','src/style.css']) output.provenance[f] = crypto.createHash('sha256').update(originalRead(path.join(snapshot,f))).digest('hex');
@@ -133,12 +134,9 @@ async function fieldStatus(id) { return js(`(()=>{const e=$(${JSON.stringify(id)
 async function run(){
  BrowserWindow.prototype.showInactive.call(win);await resizeWindow(win,1440,900,{mode:'bounds'});await sleep(120);
  await scenario('a policy-paused saved viewer remains visible for repair', async()=>{
-  const before=await js('JSON.stringify(state)');
-  try {
-   await js("state={...state,remoteUrl:'',savedRemoteUrl:'http://203.0.113.7/vnc.html'};");
-   await mount('viewer');
-   await assert('paused viewer remains editable',async()=>eq((await fieldStatus('remote-url')).value,'http://203.0.113.7/vnc.html','saved viewer address'));
-  } finally { await js(`state=${before};settingsDrafts.clear();`); }
+  await mount('viewer');
+  await assert('paused viewer remains editable',async()=>eq((await fieldStatus('remote-url')).value,pausedRemoteUrl,'saved viewer address'));
+  await explicit({remoteUrl:validRemoteUrl});
  });
  await scenario('separate broker address saves and survives failed replacement and discard', async()=>{
   const savedAgent=disk().vpsBrowser.sshHost, broker='broker@'+savedAgent.split('@').at(-1), later='later-broker@'+savedAgent.split('@').at(-1);
