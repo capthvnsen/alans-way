@@ -46,7 +46,7 @@ app.whenReady().then(async () => {
   })()`);
   assert.equal(firstStep.found, true, `step 1 prerequisite actions missing: ${firstStep.text}`);
   assert.match(firstStep.text, /Before you start/);
-  assert.match(firstStep.text, /Your own Hermes server: a computer already running Hermes that you can reach over SSH or Tailscale\./);
+  assert.match(firstStep.text, /Your own Hermes server: a computer already running Hermes that you can reach over SSH at its Tailscale IP address\./);
   assert.match(firstStep.text, /A claim code from openalan\.com for a hosted bot\./);
   assert.deepEqual(firstStep.calls, [{ name: 'open-setup-guide', value: {} }, { name: 'cloud-diy', value: {} }]);
   assert.equal(firstStep.focus, 'ob-claim-code');
