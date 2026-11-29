@@ -51,7 +51,6 @@ const { createVmUpdater, vmTargets, snoozeUntil, vmRetryState, vmCheckEntry, pru
 const { latestPluginTag, latestHostRelease, stableHostTarget, versionRecord, describeVersions, runSteps, summarizeRun, reportText, reportDeliveryText, deliverPendingUpdateReport, restartWarning, pluginStepResult, runLogText } = require('./update-all.cjs');
 const { describeBuild, readBuildInfo } = require('./build-channel.cjs');
 const { createAgentInput, withTimeout, PREFLIGHT_READY, APPROVED, refuseChallenge, tintScript, botAccent, boundedJs, readJs, frameOf, INPUT_ACTIONS } = require('./agent-input.cjs');
-const { isReadOnlyScript } = require('./commit-patterns.cjs');
 const { createHermesHub } = require('./hermes-hub.cjs');
 const { createActivityTracker } = require('./activity.cjs');
 const { createSitePermissions } = require('./site-permissions.cjs');
@@ -3324,7 +3323,7 @@ async function performStep(tab, body, botId, depth, isAborted) {
     requireActor(tab, botId, body.epoch, true, overseer);
     return actionReply(tab, { results, ...(await actionEffect(tab, { target: lastTarget, clicked: lastClicked, settle: sawInput, held: body.generation })), dispatched: true });
   }
-  // Page script and DevTools calls are checked in their branches, after any needed challenge preflight.
+  // Page script and DevTools calls are checked in their branches, after the challenge preflight.
   if (body.action !== 'cdp' && body.action !== 'eval') await agentInput.guard(tab, body);
   if (body.action === 'read') {
     const maxChars = Number.isInteger(body.maxChars) ? Math.min(Math.max(body.maxChars, 0), 20000) : 600;
@@ -3348,8 +3347,8 @@ async function performStep(tab, body, botId, depth, isAborted) {
     const code = String(body.code || '');
     if (!code || code.length > 16384) throw Object.assign(new Error('eval needs a code string (max 16KB).'), { status: 400 });
     const wc = tab.view.webContents;
-    // A read-only script cannot answer a challenge; a slow probe must not block it.
-    if (!isReadOnlyScript(code)) await refuseChallenge(wc);
+    // Page script can reach a widget anywhere on the page.
+    await refuseChallenge(wc);
     await agentInput.guard(tab, body);
     let evalTimer;
     dryRun(tab);

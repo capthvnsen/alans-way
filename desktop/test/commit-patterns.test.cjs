@@ -184,9 +184,3 @@ test('a script that can only read the page is read-only; anything that could wri
   for (const code of READ_ONLY_SCRIPTS) assert.equal(isReadOnlyScript(code), true, code);
   for (const code of GATED_SCRIPTS) assert.equal(isReadOnlyScript(code), false, code);
 });
-
-
-test('read-only page scripts skip the interactive challenge preflight', () => {
-  const main = require('node:fs').readFileSync(require.resolve('../src/main.cjs'), 'utf8');
-  assert.match(main, /if \(!isReadOnlyScript\(code\)\) await refuseChallenge\(wc\);/);
-});
