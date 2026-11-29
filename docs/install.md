@@ -4,7 +4,9 @@ This guide installs **Alan’s Workspace** on macOS or Windows and connects it t
 
 The app’s package and installer names are still `alans-way-localapp` and `OpenAlan-*`; the name in the app is **Alan’s Workspace**.
 
-TODO(owner): Should release artifacts keep the `OpenAlan-*` and `alans-way-localapp` names, or should they be renamed to match the UI name “Alan’s Workspace”?
+The product is being renamed to **Open Alan**. Until that lands, the screens and file names in this guide are the ones you will see.
+
+The source is MIT licensed. The built app includes one GPL-3.0 component, so the app as distributed falls under GPL-3.0; see [licensing](licensing.md).
 
 ## Before you start
 
@@ -24,7 +26,7 @@ For the own-server path, that means:
 
 Use a literal Tailscale IP address in the SSH address when the app asks for one, in the form `user@<tailscale-ip>`. Do not use a real address in notes or screenshots you share.
 
-TODO(owner): Should strict tailnet setup accept Tailscale SSH or MagicDNS names for the server address, or is the intended rule still a literal Tailscale IP address only? `desktop/src/core.cjs` currently accepts only numeric IP forms when `HERMES_WORKSPACE_REQUIRE_TAILNET=1`, while some older documentation names `*.ts.net` addresses.
+To find the address, run `tailscale ip -4` on the server. A Tailscale IP always works. A `.ts.net` machine name works only while strict tailnet mode (`HERMES_WORKSPACE_REQUIRE_TAILNET=1`) is off, which is the default.
 
 ## Install on macOS
 

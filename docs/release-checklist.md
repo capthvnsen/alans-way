@@ -182,8 +182,8 @@ Replace `X.Y.Z` before use. Keep the user-facing headings; do not include intern
 ```markdown
 ## What you will notice
 
-- A unified chat list and thread bring Telegram, Hermes Desktop and Alan’s Way conversations together.
-- Hermes Desktop opens in a chat-focused embedded view, with its sidebar available.
+- One chat list shows each bot once, with its Telegram, Hermes Desktop and native chats behind it.
+- Hermes Desktop opens by itself in a chat-only view, with no pasted link.
 - Alan’s native chat is marked beta. It can queue messages while the server is unreachable and compact long or idle conversations before sending.
 - First-run setup now says what you need before you start and handles existing Hermes servers, models and bots more clearly.
 - Browser windows restore more carefully after startup, sign-in, navigation and quitting.
