@@ -268,7 +268,7 @@ if (!process.versions.electron) {
       await until(async () => !(await native()).run, 'turn finished in the background', 30000);
       await until(() => has(`${row('1001')} .gateway-chip[data-gateway="native"]`), 'A row unread on Alan\'s Way');
       assert.equal(await chips(row('1001')), 'native', 'one gateway unread shows one chip');
-      assert.match(await run(`document.querySelector('${row('1001')} .bot-open').getAttribute('aria-label')`), /unread in alan's way$/);
+      assert.match(await run(`document.querySelector('${row('1001')} .bot-open').getAttribute('aria-label')`), /unread in alan’s native chat \(beta\)$/);
       assert.equal((await state()).inbox['1001'].rows.native.preview, 'pong: hello world', 'native keeps its own preview');
       assert.equal((await state()).inbox['1001'].rows.telegram.unread, false, 'native unread is not Telegram unread');
       assert.equal((await state()).inbox['1001'].rows['hermes-desktop'].unread, false, 'Hermes Desktop exposes no unread');
