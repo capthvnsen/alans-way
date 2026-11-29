@@ -98,8 +98,9 @@ test('the Hermes Desktop address wording names both accepted forms', () => {
 
 
 test('first-run and settings copy tells the user to enter the Tailscale IPv4 address', () => {
-  assert.ok(rendererSource.includes('Use literal Tailscale IP addresses, not .ts.net names. On each machine run tailscale ip -4'));
-  assert.ok(rendererSource.includes('A .ts.net name is not accepted.'));
+  assert.ok(rendererSource.includes('Tailscale IP addresses always work. On each machine run tailscale ip -4'));
+  // Names are refused only in strict mode, so the copy must not claim it outright.
+  assert.ok(!rendererSource.includes('is not accepted'));
   assert.ok(rendererSource.includes('run tailscale ip -4 on each machine'));
   assert.ok(!rendererSource.includes('you@your-computer.YOUR_TAILNET.ts.net'));
 });
