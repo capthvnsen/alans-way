@@ -41,6 +41,8 @@ For a remote host, install Tailscale on both computers and use SSH over Tailscal
 
 For native Mac app control, grant **Alan's Workspace (`alans-way-localapp`)** Accessibility and Screen Recording in System Settings → Privacy & Security. Browser tabs need neither. Keep the app running for local computer use.
 
+[Install and connect](docs/install.md) covers the supported desktop install, first connection, updates and uninstall.
+
 [Desktop usage and development](desktop/README.md) · [macOS VM guest](docs/mac-vm-guest.md) · [Hermes setup guide](docs/setup-for-agents.md)
 
 ## 2. Alan's CU MCP
@@ -114,6 +116,10 @@ Computer use is a separate step, documented in [remote agents](desktop/docs/remo
 ## Contributing and support
 
 Start with [CONTRIBUTING.md](CONTRIBUTING.md), the [directory/product map](docs/products.md), and [MIT licensing and dependency notices](docs/licensing.md). Issues and PRs identify one or more of the four products using the [product labels](.github/labels.yml). App and CU MCP changes belong here; plugin and shared config changes belong in `alans-way-agents`.
+
+[Privacy and support](docs/privacy.md) explains what the desktop app stores, what it contacts and how to remove it.
+
+[Release checklist](docs/release-checklist.md) records the stable desktop release process.
 
 Get help on [Discord](https://discord.gg/jBQCPUsVE), visit [openalan.com](https://openalan.com), or open an [issue](https://github.com/capthvnsen/alans-way/issues). Report vulnerabilities privately via [SECURITY.md](SECURITY.md). Never post credentials, connection files, private addresses, or raw session logs.
 
