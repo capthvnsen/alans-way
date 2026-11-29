@@ -166,10 +166,10 @@ if (!process.versions.electron) {
         view.dispose(); root.remove();
         return out;
       })()`);
-      assert.deepEqual(chipRun.high, { hidden: false, text: 'Will compact before sending · context 82% full', role: 'switch', checked: 'true', name: true });
+      assert.deepEqual(chipRun.high, { hidden: false, text: 'Will compact before sending · context 82% fullOn', role: 'switch', checked: 'true', name: true });
       assert.equal(chipRun.focusable, true, 'the switch is reachable from the keyboard');
-      assert.deepEqual(chipRun.off, { checked: 'false', text: 'Will not compact this message · context 82% full' });
-      assert.equal(chipRun.reset, 'Will compact before sending · context 82% full', 'the opt-out applied to one send only');
+      assert.deepEqual(chipRun.off, { checked: 'false', text: 'Will not compact this message · context 82% fullOff' });
+      assert.equal(chipRun.reset, 'Will compact before sending · context 82% fullOn', 'the opt-out applied to one send only');
       assert.deepEqual(chipRun.sent, [{ sessionId: 's1', text: 'first', compact: false }, { sessionId: 's1', text: 'second' }]);
       assert.deepEqual(chipRun.idle, { hidden: false, text: 'Will compact before sending · chat idle 12 min' });
       assert.equal(chipRun.warm, true, 'a warm cache below the limit shows no note');

@@ -887,7 +887,7 @@ async function signInWebapp() {
   if (target !== webappTarget) return '';
   webappSignInError = failure && SIGN_IN_ERRORS[failure];
   // The Canvas view shares the partition, so it reopens its page with the new cookie too.
-  if (!failure) { webappView?.webContents.loadURL(hermesChatTarget(target)).catch(() => {}); canvasPage = ''; applyLayout(); }
+  if (!failure) { webappView?.webContents.loadURL(chatOnlyTarget(target)).catch(() => {}); canvasPage = ''; applyLayout(); }
   broadcast();
   return webappSignInError;
 }
@@ -916,7 +916,7 @@ async function checkWebapp() {
   webappPrivate = needsLink;
   if (webappStatus === 'needs-link') startWebappLink(target); else { webappLinkTrying = false; if (!needsLink) webappLinkFailure = ''; }
   if (chatTarget === 'telegram') applySurface();
-  if (reachable && webappView) webappView.webContents.loadURL(hermesChatTarget(target)).catch(() => {});
+  if (reachable && webappView) webappView.webContents.loadURL(chatOnlyTarget(target)).catch(() => {});
   if (reachable && canvasView) canvasPage = '';
   syncWebapp();
   applyLayout(); broadcast();
@@ -2430,7 +2430,7 @@ function registerIpc() {
       case 'webapp-sign-out':
         webappSignIn.forget(); webappSignInError = ''; webappSignInTried = true;
         await session.fromPartition(WEBAPP_PARTITION).clearStorageData();
-        webappView?.webContents.loadURL(hermesChatTarget(webappTarget)).catch(() => {});
+        webappView?.webContents.loadURL(chatOnlyTarget(webappTarget)).catch(() => {});
         canvasPage = ''; applyLayout(); broadcast(); break;
       case 'sort-bots': prefs.order = Array.isArray(value.ids) ? value.ids.filter((id) => prefs.bots.some((bot) => bot.id === id)) : prefs.order; savePreferences(); break;
       case 'bot-sort': if (['recent', 'alpha', 'manual'].includes(value.mode)) { prefs.botSort = value.mode; savePreferences(); } break;
