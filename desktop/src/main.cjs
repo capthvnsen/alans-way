@@ -62,7 +62,7 @@ const { restorePlan, loadPending, savedUrl } = require('./lazy-tabs.cjs');
 const { brokerTarget, createVpsBrowser, backoffDelay, toCdpCookie, toElectronCookies, isTailnetHost, resolveSshHostname, createMirrorPusher, prepareMirrorTabs, settleWithin, checkScriptPath } = require('./vps-browser.cjs');
 const { createBrowserSessionStore } = require('./browser-session.cjs');
 const { createDownloadStore } = require('./download-store.cjs');
-const { pdfFile } = require('./local-pdf.cjs');
+const { pdfFile, pdfUrlTitle } = require('./local-pdf.cjs');
 const recorder = require('./recorder.cjs');
 
 // The host computer driver runs in the app's own session — the only place it
@@ -1151,7 +1151,7 @@ function createTab({ url = 'about:blank', filePath = '', openerId = '', botId = 
     if (liveBrowserFrames()) tab.navigationUrl = '';
     tab.loading = false; installViewerDrop(); savePreferencesSoon(); broadcast();
   });
-  view.webContents.on('did-navigate', () => { tab.navigationUrl = ''; tab.recoveryUrl = ''; tab.refs.clear(); tab.snapshotStamp = null; tab.scan = null; tab.lastRead = null; tab.favicon = ''; tab.faviconSeq = (tab.faviconSeq || 0) + 1; tab.generation++; if (tab.controller === 'agent') { view.webContents.executeJavaScript(tintScript(true)).catch(() => {}); scheduleVpsMirror(); } broadcast(); });
+  view.webContents.on('did-navigate', (_event, url) => { tab.navigationUrl = ''; tab.recoveryUrl = ''; tab.refs.clear(); tab.snapshotStamp = null; tab.scan = null; tab.lastRead = null; tab.favicon = ''; tab.faviconSeq = (tab.faviconSeq || 0) + 1; tab.generation++; const pdfTitle = pdfUrlTitle(url); if (pdfTitle) tab.title = pdfTitle; if (tab.controller === 'agent') { view.webContents.executeJavaScript(tintScript(true)).catch(() => {}); scheduleVpsMirror(); } broadcast(); });
   view.webContents.on('page-favicon-updated', (event, favicons) => { resolveFavicon(tab, favicons).catch(() => {}); });
   view.webContents.on('did-navigate-in-page', () => { tab.generation++; if (tab.controller === 'agent') scheduleVpsMirror(); broadcast(); });
   view.webContents.on('did-fail-load', (_e, code, description, url, isMainFrame) => {
