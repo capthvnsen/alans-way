@@ -841,7 +841,7 @@ function renderOnboarding(show) {
   } else {
     card.append(element('h2', '', 'Finish the connection'),
       element('p', 'settings-note', `Your agent will send you one command. ${windows ? 'Open PowerShell as Administrator' : 'Open Terminal'}, paste it, and send back what it prints. Your agent then tells you the two addresses below.`),
-      element('p', 'settings-note', 'Use literal Tailscale IP addresses, not .ts.net names. On each machine run tailscale ip -4 and use the 100.x.y.z address it prints, as you@100.x.y.z.'));
+      element('p', 'settings-note', 'Tailscale IP addresses always work. On each machine run tailscale ip -4 and enter the 100.x.y.z address it prints, as you@100.x.y.z.'));
     const field = (id, label, placeholder, value) => {
       const wrap = element('div', 'field'), lab = element('label', '', label), input = element('input');
       lab.htmlFor = id; input.id = id; input.placeholder = placeholder; input.value = value || ''; input.autocomplete = 'off';
@@ -892,7 +892,7 @@ function renderCloudOnboarding(card, actions, cloud) {
       if (cloud.diy && result?.ok && !result.cancelled) await go('model');
     };
     if (cloud.diy) {
-      card.append(element('h2', '', 'Use your own server'), element('p', 'settings-note', 'Enter the server SSH address as user@100.x.y.z, using the literal Tailscale IP printed by tailscale ip -4 on the server. A .ts.net name is not accepted.'));
+      card.append(element('h2', '', 'Use your own server'), element('p', 'settings-note', 'Enter the server SSH address as user@100.x.y.z, using the Tailscale IP printed by tailscale ip -4 on the server.'));
       const field = element('div', 'field'), lab = element('label', '', 'Server SSH address'); lab.htmlFor = 'ob-diy-host';
       input = element('input'); input.id = 'ob-diy-host'; input.placeholder = 'you@100.x.y.z'; input.autocomplete = 'off'; input.value = state.vpsBrowser?.sshHost || '';
       field.append(lab, input); card.append(field);
@@ -1956,7 +1956,7 @@ function mountAgentSetup(body) {
   const broker = settingsField(advanced.content, 'vps-broker-ssh-host', 'Browser broker SSH address (after separate OS user is provisioned)', state.vpsBrowser?.brokerSshHost, 'broker@100.x.y.z');
   advanced.content.append(element('p', 'settings-note', 'An empty broker address keeps the existing legacy shared login; it does not isolate bots. Provision a separate broker account before selecting it. A selected broker never falls back to the agent login.'));
   const local = settingsField(advanced.content, 'mac-ssh-host', 'This computer’s SSH address', state.macSshHost, 'you@100.x.y.z');
-  advanced.content.append(element('p', 'settings-note', 'Use literal Tailscale IP addresses, not .ts.net names: run tailscale ip -4 on each machine and enter the 100.x.y.z answer as user@100.x.y.z.'));
+  advanced.content.append(element('p', 'settings-note', 'Tailscale IP addresses always work: run tailscale ip -4 on each machine and enter the 100.x.y.z answer as user@100.x.y.z.'));
   advanced.content.append(element('p', 'settings-note', 'Use this computer’s address as reached from the trusted broker. Agent accounts must not have shell access to the human account. These addresses are shared by your bots; setup instructions are specific to the bot selected above.'));
   const save = settingsSaveFields(advanced.content, 'Save addresses', [local, vps, broker], () => ({ macSshHost: local.value.trim(), vpsBrowser: { ...state.vpsBrowser, sshHost: vps.value.trim(), brokerSshHost: broker.value.trim() } }), { success: 'Addresses saved. Check the saved path next.', draftScope: () => ['agent', reviewedBotId, state.hostLabel], saved: () => [state.macSshHost || '', state.vpsBrowser?.sshHost || '', state.vpsBrowser?.brokerSshHost || ''] }); save.id = 'settings-save-addresses';
   appendServerSetup(advanced.content, () => {
