@@ -1,6 +1,6 @@
 const api = window.workspace;
 const hermesApi = window.hermes || null;
-let hermesView = null, nativeView = null;
+let hermesView = null, nativeView = null, unifiedView = null, unifiedState = null, unifiedViewBot = '';
 let latestUiStateRevision = -1;
 let chatMenu = { gateways: [], pages: false, unread: [] };
 let state, lastRecording = null, resumeToasts = new Set(), stoppedRecordingAt = 0, draggingBot = '', focusMode = false, modalOpen = false, resizeFrame, toastTimer, botListSignature = '', handoffBusy = false;
@@ -484,8 +484,8 @@ function render(next) {
   // The chat pane hosts either the Telegram WebContentsView or the native
   // Hermes DOM surface. When the Hermes pane is up the slot collapses and its
   // reported rect goes zero — main then hides the Telegram view for us.
-  const hermesActive = state.chatTarget === 'hermes', nativeActive = state.chatTarget === 'native';
-  const webappActive = state.chatTarget === 'webapp', telegramActive = !hermesActive && !webappActive && !nativeActive;
+  const hermesActive = state.chatTarget === 'hermes', nativeActive = state.chatTarget === 'native', unifiedActive = state.chatTarget === 'unified';
+  const webappActive = state.chatTarget === 'webapp', telegramActive = !hermesActive && !webappActive && !nativeActive && !unifiedActive;
   $('webapp-slot').classList.toggle('hidden', !webappActive);
   renderWebappHelp();
   $('telegram-slot').classList.toggle('hidden', !telegramActive);
@@ -495,14 +495,17 @@ function render(next) {
   if (!nativeActive) nativeView?.setVisible(false);
   $('native-pane').classList.toggle('hidden', !nativeActive);
   if (nativeActive) nativeView?.setVisible(true);
+  $('unified-pane').classList.toggle('hidden', !unifiedActive);
+  if (unifiedActive) mountUnified(state.chatBotId ?? state.selectedBotId ?? '');
+  if (unifiedActive && unifiedState?.botId === (state.chatBotId ?? state.selectedBotId ?? '')) unifiedView?.setState(unifiedState);
   const hermesSelected = hermesActive && state.hermes?.sessions?.find((s) => s.selected);
   const chatName = bot?.name || (state.chatBotId === 'hermes' ? state.hermesBot?.name : '');
   $('chat-title').textContent = hermesActive ? (hermesSelected?.title || `Hermes${state.hermes?.target ? ` · ${state.hermes.target.label}` : ''}`)
-    : chatName || (webappActive ? 'Hermes Desktop' : nativeActive ? 'Alan' : 'Telegram');
+    : chatName || (webappActive ? 'Hermes Desktop' : nativeActive ? 'Alan' : unifiedActive ? 'Unified chat' : 'Telegram');
   // The name opens a menu: this bot's gateways when it has several, then its Hermes Desktop pages. With none it is plain text.
   const chatId = state.chatBotId ?? state.selectedBotId, chatInbox = state.inbox || {}, connected = chatInbox[chatId]?.gateways || [], shown = shownGateway(chatId);
   const unread = unreadOrder(chatId, connected.filter(gateway => unreadOn(chatId, bot, gateway, chatInbox)));
-  chatMenu = { id: chatId, shown, unread, gateways: connected.length > 1 ? connected : [], pages: !!state.webappCanvas && !!chatName && connected.includes('hermes-desktop') };
+  chatMenu = { id: chatId, shown, unread, gateways: !unifiedActive && connected.length > 1 ? connected : [], pages: !!state.webappCanvas && !!chatName && connected.includes('hermes-desktop') };
   const otherUnread = chatMenu.gateways.length ? unread.filter(gateway => gateway !== shown) : [], menuUsable = chatMenu.gateways.length > 0 || chatMenu.pages;
   $('chat-name').disabled = !menuUsable; $('chat-name').classList.toggle('openable', menuUsable);
   fillChips($('chat-chips'), otherUnread);
@@ -2528,6 +2531,28 @@ window.__nativeChatMarks = [];
 if (window.NativeChat && window.nativeChat && window.markdownit) {
   nativeView = window.NativeChat.create({ api: window.nativeChat, root: $('native-pane'), md: window.markdownit({ html: false, linkify: true }), marks: window.__nativeChatMarks,
     onOpenSettings: () => $('settings-fallback').click(), onOpenHermesDesktop: () => command('show-webapp') });
+}
+function mountUnified(botId) {
+  if (!botId || (unifiedView && unifiedViewBot === botId)) return;
+  unifiedView?.dispose();
+  unifiedView = null;
+  unifiedViewBot = botId;
+  if (!window.UnifiedChat || !window.unifiedChat || !window.markdownit) return;
+  unifiedView = window.UnifiedChat.create({ root: $('unified-pane'), md: window.markdownit({ html: false, linkify: true }),
+    onSend: ({ lane, text }) => window.unifiedChat.command('send', { lane, text }).catch((error) => toast(error.message)),
+    onSendVia: (lane) => window.unifiedChat.command('sendVia', { lane }).catch((error) => toast(error.message)),
+    onRetry: (key) => window.unifiedChat.command('retry', { key }).catch((error) => toast(error.message)),
+    onDelete: (key) => window.unifiedChat.command('delete', { key }).catch((error) => toast(error.message)),
+    onCancel: (key) => window.unifiedChat.command('cancel', { key }).catch((error) => toast(error.message)),
+    onCopy: (text) => window.unifiedChat.command('copy', { text }).catch(() => {}),
+    onOpenLink: (url) => window.unifiedChat.command('open-link', { url }).catch((error) => toast(error.message)),
+    onOpenHermesDesktop: () => command('show-webapp'),
+  });
+  if (unifiedState?.botId === botId) unifiedView.setState(unifiedState);
+}
+if (window.unifiedChat) {
+  window.unifiedChat.onState((next) => { unifiedState = next; if (next) unifiedView?.setState(next); });
+  window.unifiedChat.getState().then((next) => { unifiedState = next; if (next) unifiedView?.setState(next); }).catch(() => {});
 }
 api.onState(render);
 api.onPointer?.(point => window.HermesAvatars.receivePointer(point));

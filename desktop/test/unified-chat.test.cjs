@@ -211,7 +211,7 @@ test('the send-via picker is a menu with the default lane, disabled reasons, and
   h.view.setState(baseState({
     lanes: lanes({
       telegram: { health: 'live', sendable: true },
-      'hermes-desktop': { health: 'signin', sendable: false },
+      'hermes-desktop': { health: 'signin', sendable: false, reason: 'Sending via Hermes is paused' },
       native: { health: 'offline', sendable: false },
     }),
   }));
@@ -224,7 +224,7 @@ test('the send-via picker is a menu with the default lane, disabled reasons, and
   assert.deepEqual(items.map((item) => item.getAttribute('aria-checked')), ['true', 'false', 'false']);
   assert.equal(items[1].disabled, true);
   assert.equal(items[2].disabled, true);
-  assert.ok(items[1].textContent.includes('Signed out'));
+  assert.ok(items[1].textContent.includes('Sending via Hermes is paused'), 'a lane-specific reason wins over the health fallback');
   assert.ok(items[2].textContent.includes('Offline'));
 
   h.view.setState(baseState({

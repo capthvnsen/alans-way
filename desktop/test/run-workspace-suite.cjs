@@ -12,7 +12,7 @@ const stable = ['browser-continuation', 'browser-recovery', 'connections-drafts'
   'hermes-conversation-electron', 'hermes-session-wire-electron', 'home-first-action',
   'plugin-approval-binding-headless', 'plugin-target-binding-headless', 'settings-async',
   'settings-navigation', 'settings-pending-recovery', 'settings-persistence', 'shortcut-query',
-  'shortcut-round2', 'state-ordering'];
+  'shortcut-round2', 'state-ordering', 'unified-thread'];
 const requested = process.argv.slice(2);
 const names = requested[0] === '--live' ? live : requested;
 if (!names.length || names.some(name => ![...stable, ...live].includes(name))) {
