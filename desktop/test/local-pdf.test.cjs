@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { pdfFile } = require('../src/local-pdf.cjs');
+const { pdfFile, pdfUrlTitle } = require('../src/local-pdf.cjs');
 
 test('local PDFs require a regular .pdf file with PDF magic, including after resolving symlinks', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'next-P-pdf-magic-'));
@@ -15,6 +15,14 @@ test('local PDFs require a regular .pdf file with PDF magic, including after res
     assert.equal(pdfFile(valid), fs.realpathSync(valid));
     for (const file of [fake, markup, link, dir, path.join(dir, 'missing.pdf'), 'relative.pdf', '', null]) assert.equal(pdfFile(file), '');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a PDF URL contributes its filename before the viewer reports a title', () => {
+  assert.equal(pdfUrlTitle('https://files.example/docs/doc.pdf'), 'doc.pdf');
+  assert.equal(pdfUrlTitle('https://files.example/docs/space%20name.pdf?download=1#p=2'), 'space name.pdf');
+  assert.equal(pdfUrlTitle('file:///tmp/local.pdf'), 'local.pdf');
+  for (const url of ['https://files.example/docs/doc.pdfx', 'https://files.example/docs/', 'chrome-extension://viewer/main.html?src=doc.pdf', 'not a url', '', null])
+    assert.equal(pdfUrlTitle(url), '');
 });
 
 test('PDF file associations validate against the installed electron-builder schema', async () => {
