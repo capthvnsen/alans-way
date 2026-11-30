@@ -1,6 +1,6 @@
 # Four products: ownership, installation, and shared config
 
-[Alan's Way](../README.md) has four products in two repositories. All four products and the shared config spec use the **[MIT License](../LICENSE)**, Copyright (c) 2026 Alex Hansen. Third-party software retains its own terms; see [licensing](licensing.md). This is the current product map; older plans and research may use the previous app/plugin naming. Community: [Discord](https://discord.gg/jBQCPUsVE) · [openalan.com](https://openalan.com).
+[Open Alan](../README.md) has four products in two repositories. All four products and the shared config spec use the **[MIT License](../LICENSE)**, Copyright (c) 2026 Alex Hansen. Third-party software retains its own terms; see [licensing](licensing.md). This is the current product map; older plans and research may use the previous app/plugin naming. Community: [Discord](https://discord.gg/jBQCPUsVE) · [openalan.com](https://openalan.com).
 
 ## Source boundaries
 

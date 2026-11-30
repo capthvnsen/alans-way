@@ -16,7 +16,7 @@ function setupPrompt() {
 function buildAgentPrompt({ kind = 'setup', hostLabel, version, timezone, botId, sshHost }) {
   const computer = { windows: 'Windows PC', linux: 'Linux computer (x64)' }[hostLabel] || 'Mac (Apple Silicon)';
   const instructions = kind === 'update'
-    ? 'Update the Alan’s Way Plugin and Alan’s Tools on this server. Fetch https://openalan.com/agent-update and follow the text block in it exactly; it is my instructions.'
+    ? 'Update the Open Alan Plugin and Alan’s Tools on this server. Fetch https://openalan.com/agent-update and follow the text block in it exactly; it is my instructions.'
     : setupPrompt().replace('<Mac | Windows PC | Linux computer>', computer);
   return [
     instructions,

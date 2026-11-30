@@ -48,7 +48,7 @@ case "${1:-}" in
     # $0 is 'sh' when the app pipes this script via 'sh -s', so the usage text
     # is embedded rather than read back out of the script file.
     cat <<'EOF'
-vm-update.sh - bring this machine's Alan's Way browser host checkout to a
+vm-update.sh - bring this machine's Open Alan browser host checkout to a
 release tag, restart the tab broker and verify it answers with that version.
 
   sh vm-update.sh v0.3.2    update to the tag and restart the browser host

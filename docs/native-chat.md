@@ -141,10 +141,10 @@ conversation made here and opens it. Details: `docs/polish/same-conversation.md`
 ## Gateways and one inbox
 
 The left list groups chats by gateway, in three sections: **Telegram**, **Hermes**
-(Hermes Desktop) and **Alan's Way** (this native chat). Each section header is its
+(Hermes Desktop) and **Open Alan** (this native chat). Each section header is its
 logo, with the name as its accessible label. A bot gets one row in each section whose
 gateway is set up for it: Telegram for a Telegram bot, Hermes once Hermes Desktop has
-an address (the row says so when it can't be reached), Alan's Way once native chat has
+an address (the row says so when it can't be reached), Open Alan once native chat has
 an address and key. The same bot can appear in more than one section; a section with
 no rows is not shown. Clicking a row opens that bot on that gateway, and exactly one
 row is selected: the bot and gateway on screen. Search filters rows in every section,
@@ -153,12 +153,12 @@ Hermes logo is a placeholder (the Hermes bust from the avatar gallery) until the
 one is supplied.
 
 With no Telegram bots at all, one built-in bot named after the Hermes host (`hermes`)
-has a row under Hermes and one under Alan's Way. A row's dot means unread in that
+has a row under Hermes and one under Open Alan. A row's dot means unread in that
 gateway (Telegram, or the native conversation); an amber ring means it is waiting for
 you (an open approval or question in its native conversation, or a browser tab handed
 back to you, shown on every row of that bot). A row's second line belongs to its
 gateway: the Telegram row shows the last Telegram message or `@username` and Telegram
-activity, the Alan's Way row the last native reply. A new native wait while you are
+activity, the Open Alan row the last native reply. A new native wait while you are
 elsewhere sends one notification.
 
 **Shared between surfaces:** Hermes Desktop and Native read the same Hermes

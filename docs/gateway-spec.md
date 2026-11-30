@@ -1,4 +1,4 @@
-# Alan's Way gateway: design spec
+# Open Alan gateway: design spec
 
 Status: draft for owner review, 2026-11-19. Design only; no product code changed.
 
@@ -16,11 +16,11 @@ How to read the references:
 |---|---|---|---|
 | Telegram | Telegram Web (desktop), TDLib (iOS) | Telegram login | Telegram's own client retries |
 | Hermes | Hermes Desktop Webapp in an embedded view, over Tailscale Serve (`docs/hermes-desktop-signin.md:1-12`) | username + password, cookie | not ours |
-| Alan's Way | Hermes REST + SSE (`/api/sessions/*`), main process | static API key (`API_SERVER_KEY`) | stream is lost, see below |
+| Open Alan | Hermes REST + SSE (`/api/sessions/*`), main process | static API key (`API_SERVER_KEY`) | stream is lost, see below |
 
 `desktop/src/gateway-list.js:5-9` defines the three rows; `gatewaySections` (`:13-22`) makes one row per bot per connected gateway. `docs/native-chat.md:87-127` describes the sections.
 
-### Native chat (the "Alan's Way" row)
+### Native chat (the "Open Alan" row)
 
 - **Shape.** Thin client; Hermes keeps the conversations. HTTP runs only in the Electron main process; the renderer gets a projected state and an allowlist of commands (`desktop/src/native-chat.cjs:1-5`, `docs/native-chat.md:7-9`).
 - **Client.** `desktop/src/hermes-api.cjs:142-152`: list/create/fork sessions, `getMessages`, `getRun`, `stopRun`, `answerApproval`, `answerClarify`, and `streamChat` (`POST /api/sessions/{id}/chat/stream`, SSE).
@@ -34,7 +34,7 @@ How to read the references:
 
 ### The Hermes WebSocket client (already in the repo)
 
-The Hermes gateway wire (`/api/ws`, JSON-RPC 2.0, protocol name `hermes-gateway-v1`) already has a client in the desktop app. It is not the Alan's Way row.
+The Hermes gateway wire (`/api/ws`, JSON-RPC 2.0, protocol name `hermes-gateway-v1`) already has a client in the desktop app. It is not the Open Alan row.
 
 | Piece | What it does | Where |
 |---|---|---|
@@ -142,7 +142,7 @@ Event mapping for the adapter: `message.start` to `message.started`; `message.de
 
 ### One transport decision
 
-Alan's Way moves from REST+SSE to the WebSocket wire in phase 1, behind the adapter. REST stays for session lists, older history pages and the read-state `PATCH`. The SSE path stays as a fallback behind a setting for one release. Reason: replay, `open_requests`, heartbeat and server requests exist only on the WebSocket wire. Alternative considered: `GET /v1/runs/{id}/events` with `Last-Event-ID`. It gives per-run replay but no epoch, no open requests and no heartbeat, and its fit with `chat/stream` runs is unconfirmed.
+Open Alan moves from REST+SSE to the WebSocket wire in phase 1, behind the adapter. REST stays for session lists, older history pages and the read-state `PATCH`. The SSE path stays as a fallback behind a setting for one release. Reason: replay, `open_requests`, heartbeat and server requests exist only on the WebSocket wire. Alternative considered: `GET /v1/runs/{id}/events` with `Last-Event-ID`. It gives per-run replay but no epoch, no open requests and no heartbeat, and its fit with `chat/stream` runs is unconfirmed.
 
 The hub and `HermesConversation` stay as the reference for event application and answer validation; the link supervisor wraps them rather than rewriting them (small change in phase 1: a controller can start with a given `{epoch, lastSeq}`).
 
@@ -334,7 +334,7 @@ Neither is in phases 1 to 3.
 
 **Scope**
 - Link supervisor: reconnect with backoff, ping, power and network triggers, resume as in section 3, states and banner.
-- WebSocket transport for Alan's Way through the adapter; REST for lists and history; SSE kept as a setting.
+- WebSocket transport for Open Alan through the adapter; REST for lists and history; SSE kept as a setting.
 - Subprotocol ticket; 8 s connect timeout; cached `auth_required`; pipelined bind.
 - First VM baseline (needs owner go-ahead).
 - Settings: gateway address and sign-in (reuses the hub's `configure` and `sign-in` commands and the `hermes-gateway.json` store).
@@ -421,7 +421,7 @@ What an iOS gateway client needs (none of it exists in the app, per Today):
 
 **Explicitly out:** push, background sockets, relay, attachments, voice calls through the gateway, replacing Telegram on iOS, Android.
 
-**As built (iOS, first cut).** `ios/AlanWorkspace/Gateway/`: `GatewayAddress` (the `tailnet.cjs` serve-name rule, https `*.ts.net` only; literal tailnet IPs are not accepted on iOS), `GatewayRemote` (probe, PKCE password sign-in, refresh, ticket; the ticket goes in `?ticket=`, as the desktop does, not as a subprotocol), `GatewaySessionStore` (the session blob in the Keychain, service `com.hermescompanion.gateway`; the password is never stored), `GatewayWire` (JSON-RPC over `URLSessionWebSocketTask`, same limits), `GatewayLink` (the `gateway-link.cjs` rules in Swift: ping 9 s + 4 s, backoff, drop-rate rule, resume with `session.events.since`, `gap` on truncation, restart or reap, suspend and resume on `scenePhase`), `GatewayOutbox` (the queue, persisted with file protection complete-until-first-unlock and excluded from backup, 30 minute limit, history check before a doubtful resend) and `GatewayStore`. There is no REST on iOS: conversations come from `session.list` and `session.active_list`, history from `session.activate`. Approval and clarify requests are refused on the wire (-32601) and the chat says so; answering them on a phone is not built. The tab sits beside Telegram only once a gateway is signed in; with no Telegram, Alan's Way is the whole app. Tests: `ios/AlanWorkspaceTests/Gateway*Tests.swift` (fake socket, fake clock and an in-memory gateway), and `ios/scripts/test-gateway-integration.sh`, which runs the desktop fake backend (`ios/scripts/gateway-fake-backend.cjs`) for the XCTest integration tests and the UI tests.
+**As built (iOS, first cut).** `ios/AlanWorkspace/Gateway/`: `GatewayAddress` (the `tailnet.cjs` serve-name rule, https `*.ts.net` only; literal tailnet IPs are not accepted on iOS), `GatewayRemote` (probe, PKCE password sign-in, refresh, ticket; the ticket goes in `?ticket=`, as the desktop does, not as a subprotocol), `GatewaySessionStore` (the session blob in the Keychain, service `com.hermescompanion.gateway`; the password is never stored), `GatewayWire` (JSON-RPC over `URLSessionWebSocketTask`, same limits), `GatewayLink` (the `gateway-link.cjs` rules in Swift: ping 9 s + 4 s, backoff, drop-rate rule, resume with `session.events.since`, `gap` on truncation, restart or reap, suspend and resume on `scenePhase`), `GatewayOutbox` (the queue, persisted with file protection complete-until-first-unlock and excluded from backup, 30 minute limit, history check before a doubtful resend) and `GatewayStore`. There is no REST on iOS: conversations come from `session.list` and `session.active_list`, history from `session.activate`. Approval and clarify requests are refused on the wire (-32601) and the chat says so; answering them on a phone is not built. The tab sits beside Telegram only once a gateway is signed in; with no Telegram, Open Alan is the whole app. Tests: `ios/AlanWorkspaceTests/Gateway*Tests.swift` (fake socket, fake clock and an in-memory gateway), and `ios/scripts/test-gateway-integration.sh`, which runs the desktop fake backend (`ios/scripts/gateway-fake-backend.cjs`) for the XCTest integration tests and the UI tests.
 
 ### Phase 4: relay and push (later, sketch only)
 
@@ -438,7 +438,7 @@ One line each; the recommendation is the first answer.
 | # | Question | Recommended answer |
 |---|---|---|
 | 1 | Which credential does the gateway use: Hermes password sign-in with a WebSocket ticket, or the existing API key? | Sign-in and ticket; replay and heartbeat exist only on that path. Needs a check that the VM's sign-in also mints tickets for us. |
-| 2 | Does Alan's Way move to the WebSocket in phase 1, with SSE as a one-release fallback? | Yes. |
+| 2 | Does Open Alan move to the WebSocket in phase 1, with SSE as a one-release fallback? | Yes. |
 | 3 | May we set `dashboard.ws_orphan_reap_grace_s` from 20 s to 300 s on the VM? | Yes; a 5 minute replay window, at the cost of a parked worker for 5 minutes after each drop. |
 | 4 | Will you ask Hermes upstream for a `client_message_id` on `prompt.submit`? | Yes; until then doubt cases ask the user instead of resending. |
 | 5 | How long may a queued message wait before it is marked "Not sent"? | 30 minutes; an old instruction should not run hours late. |

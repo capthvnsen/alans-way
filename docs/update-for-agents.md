@@ -6,7 +6,7 @@ recorded installation source; the newly installed `workspace-setup` skill
 owns the matching server and connector refresh.
 
 ```text
-Update the Alan's Way Plugin and Alan's Tools on this server. This server runs
+Update the Open Alan Plugin and Alan's Tools on this server. This server runs
 my Hermes gateway with the alans-way plugin; bring the plugin and its server
 tools up to date and prove they still work. Do not modify Hermes itself.
 

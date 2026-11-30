@@ -8,7 +8,7 @@ const { redactReport } = require('./setup-check.cjs');
 const { vmPluginLines, vmTargets, LOCAL_TARGET } = require('./vm-update.cjs');
 
 const PLUGIN_REPO = 'capthvnsen/alans-way-agents';
-const NAMES = { hermes: 'Hermes', plugin: 'Alan’s Way plugin', host: 'Browser host', app: 'Alan’s Workspace' };
+const NAMES = { hermes: 'Hermes', plugin: 'Open Alan plugin', host: 'Browser host', app: 'Alan’s Workspace' };
 // The Telegram report travels as plain text (vm-update.cjs plainText), so it
 // uses names without the curly apostrophe.
 const SHORT = { hermes: 'Hermes', plugin: 'plugin', host: 'browser host', app: 'app' };
@@ -140,7 +140,7 @@ function describeVersions({ app, appUpdate = '', appLatest = '', cache, formatTi
   else if (c.hermes) lines.push(`Hermes ${c.hermes} on ${where}${c.hermesUpdate ? ` · ${c.hermesLatest || 'an update'} available` : c.hermesUpdate === false ? ' · up to date' : ''}`);
   else if (c.where) lines.push(`Hermes: ${c.hermesUnverified ? 'version unverified' : 'not found'} on ${where}`);
   if (Array.isArray(c.plugins)) for (const p of c.plugins) lines.push(`${p.name} (${p.profile || 'default'}) ${p.version || p.after || 'version unverified'}${behind('plugin') ? ` · ${c.pluginLatest} on GitHub` : ''}`);
-  else if (c.plugin || c.where) lines.push(`Alan’s Way plugin ${c.plugin || 'version unverified'} · profiles unverified${c.pluginLatest ? ` · ${c.pluginLatest} on GitHub` : ''}`);
+  else if (c.plugin || c.where) lines.push(`Open Alan plugin ${c.plugin || 'version unverified'} · profiles unverified${c.pluginLatest ? ` · ${c.pluginLatest} on GitHub` : ''}`);
   if (c.where === 'server' && c.host) lines.push(`Browser host ${c.host} on the server${behind('host') ? ` · ${behind('host').to} goes with this app` : ''}`);
   lines.push(c.checkedAt ? `Checked ${formatTime(c.checkedAt)}` : 'Not checked yet');
   const hasUpdate = steps.some((step) => step.id !== 'hermes') || c.hermesUpdate === true;

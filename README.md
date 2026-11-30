@@ -1,4 +1,4 @@
-# Alan's Way
+# Open Alan
 
 Four products for working with your agents across your computer and a VM. Install the parts you need; Hermes is required for the Hermes plugin, not for every MCP client.
 
@@ -125,6 +125,6 @@ Get help on [Discord](https://discord.gg/jBQCPUsVE), visit [openalan.com](https:
 
 ## License
 
-All four Alan's Way products—**Alan's Workspace**, **Alan's CU MCP**, **Alan's Plugin for Hermes**, and **Alan's Plugin for Grok Bot**—are licensed under the **[MIT License](LICENSE)**. Copyright (c) 2026 Alex Hansen. The shared config spec and supporting code use MIT too. Third-party software retains its own licenses; see [dependency notices and desktop distribution constraints](docs/licensing.md).
+All four Open Alan products—**Alan's Workspace**, **Alan's CU MCP**, **Alan's Plugin for Hermes**, and **Alan's Plugin for Grok Bot**—are licensed under the **[MIT License](LICENSE)**. Copyright (c) 2026 Alex Hansen. The shared config spec and supporting code use MIT too. Third-party software retains its own licenses; see [dependency notices and desktop distribution constraints](docs/licensing.md).
 
 Independent community project. Not affiliated with Nous Research or xAI.

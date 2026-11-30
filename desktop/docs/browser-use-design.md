@@ -141,7 +141,7 @@ Two others are not fixed here:
 
 ## Comparison
 
-| | ChatGPT Work (published or reported) | Alan's Way before | Alan's Way after |
+| | ChatGPT Work (published or reported) | Open Alan before | Open Alan after |
 |---|---|---|---|
 | Observation | DOM snapshot with node ids, or a screenshot, not both by default (reported) | Text plus a list of controls; screenshot on request | Same, plus `row` on repeated names and `overlays` for what covers the page |
 | Targeting | Semantic locators first, then node ids, then pixels (reported) | Ref, CSS selector or pixels | Ref, **name** (with role and row), selector or pixels |

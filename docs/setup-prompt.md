@@ -8,7 +8,7 @@ This prompt gets the plugin installed and explains the human handoffs. The plugi
 ```text
 Set up Alan's Workspace for me. This server runs my Hermes gateway; connect it
 to my <Mac | Windows PC | Linux computer> over Tailscale, install the Alan's
-Workspace app on it and the Alan's Way Plugin (`alans-way`) here, and prove it
+Workspace app on it and the Open Alan Plugin (`alans-way`) here, and prove it
 works. Do not modify Hermes itself.
 
 Rules for the whole job:

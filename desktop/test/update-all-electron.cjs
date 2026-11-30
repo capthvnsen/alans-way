@@ -148,7 +148,7 @@ app.whenReady().then(async () => {
   // Cancel leaves everything untouched.
   await click('update-note');
   assert.equal(await hidden('update-all-popup'), false);
-  assert.deepEqual(await lines(), ['|Hermes: 0.21.6 → 0.21.7', '|Alan’s Way plugin: 0.21.0 → 0.21.1', `|Browser host: 0.21.3 → ${version}`,
+  assert.deepEqual(await lines(), ['|Hermes: 0.21.6 → 0.21.7', '|Open Alan plugin: 0.21.0 → 0.21.1', `|Browser host: 0.21.3 → ${version}`,
     `|Alan’s Workspace: ${version} · latest not checked yet`,
     'warn|Your bots restart briefly while the server updates.']);
   assert.equal(await text('update-all-go'), 'Update everything');
@@ -182,10 +182,10 @@ app.whenReady().then(async () => {
   const rows = await lines();
   assert.deepEqual(rows.map((l) => l.split('|')[0]), ['done', 'warn', 'done']);
   assert.equal(rows[0], 'done|✓ Hermes: 0.21.6 → 0.21.7 · Updated to 0.21.7');
-  assert.equal(rows[1], 'warn|⚠ Alan’s Way plugin unchanged 0.21.0 (wanted 0.21.1): Plugin alans-way (default) on 0.21.0 (wanted 0.21.1): registry unreachable');
+  assert.equal(rows[1], 'warn|⚠ Open Alan plugin unchanged 0.21.0 (wanted 0.21.1): Plugin alans-way (default) on 0.21.0 (wanted 0.21.1): registry unreachable');
   assert.equal(rows[2], `done|✓ Browser host: 0.21.3 → ${version} · Running ${version}`);
   assert.ok(calls.includes(`host agent v${version}`), 'the version warning does not block the host');
-  assert.equal(await text('update-all-copy'), 'Alan’s Way plugin unchanged 0.21.0 (wanted 0.21.1): Plugin alans-way (default) on 0.21.0 (wanted 0.21.1): registry unreachable. Updated: Hermes, Browser host. Your bot messaged you on Telegram.');
+  assert.equal(await text('update-all-copy'), 'Open Alan plugin unchanged 0.21.0 (wanted 0.21.1): Plugin alans-way (default) on 0.21.0 (wanted 0.21.1): registry unreachable. Updated: Hermes, Browser host. Your bot messaged you on Telegram.');
   assert.ok(calls.lastIndexOf('check agent') > calls.indexOf('plugin agent'), 'the versions refresh after the run');
   assert.deepEqual(work().slice(before), ['plugin agent', `host agent v${version}`,
     `report Update everything finished with warnings. plugin unchanged 0.21.0 (wanted 0.21.1): Plugin alans-way (default) on 0.21.0 (wanted 0.21.1): registry unreachable. Now on Hermes 0.21.7, browser host ${version}.`]);
@@ -196,7 +196,7 @@ app.whenReady().then(async () => {
   await evaluate('document.getElementById("update-all-popup").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))');
   assert.equal(await hidden('update-all-popup'), true);
   await openAll();
-  assert.deepEqual((await lines()).slice(0, 2), ['|Alan’s Way plugin: 0.21.0 → 0.21.1', `|Browser host: 0.21.3 → ${version}`], 'Hermes is current now');
+  assert.deepEqual((await lines()).slice(0, 2), ['|Open Alan plugin: 0.21.0 → 0.21.1', `|Browser host: 0.21.3 → ${version}`], 'Hermes is current now');
 
   await click('update-all-cancel');
 
@@ -246,7 +246,7 @@ app.whenReady().then(async () => {
   const start = calls.length;
   await openAll();
   await waitFor(lines, (l) => l[0]?.includes('Hermes:'), 3000, 'the four-step plan');
-  assert.deepEqual(await lines(), ['|Hermes: 0.21.6 → 0.21.7', '|Alan’s Way plugin: 0.21.0 → 0.21.1',
+  assert.deepEqual(await lines(), ['|Hermes: 0.21.6 → 0.21.7', '|Open Alan plugin: 0.21.0 → 0.21.1',
     `|Browser host: 0.21.3 → ${appVersion}`, `|Alan’s Workspace: ${version} → ${appVersion}`,
     'warn|Your bots restart briefly while the server updates.', '|The app update installs when you click Restart to finish.']);
   assert.equal(await text('update-all-go'), 'Update everything', 'confirmation comes before restart');
@@ -274,7 +274,7 @@ app.whenReady().then(async () => {
   successGates.host.release();
   await waitFor(lines, (l) => l.length === 4 && l.every((r) => r.startsWith('done|')), 5000, 'all four completion rows');
   assert.deepEqual(await lines(), ['done|✓ Hermes: 0.21.6 → 0.21.7 · Updated to 0.21.7',
-    'done|✓ Alan’s Way plugin: 0.21.0 → 0.21.1 · Plugin alans-way (default) updated (v0.21.0 to v0.21.1)',
+    'done|✓ Open Alan plugin: 0.21.0 → 0.21.1 · Plugin alans-way (default) updated (v0.21.0 to v0.21.1)',
     `done|✓ Browser host: 0.21.3 → ${appVersion} · Running ${appVersion}`,
     `done|✓ Alan’s Workspace: ${version} → ${appVersion} · Downloaded. Restart to finish.`]);
   await waitFor(() => evaluate('document.getElementById("update-all-cancel").disabled'), (d) => d === false, 8000, 'the run to end');
@@ -321,7 +321,7 @@ app.whenReady().then(async () => {
   await openAll();
   assert.doesNotMatch(await text('update-all-copy'), /Everything is up to date/);
   const missing = (await lines()).join('\n');
-  assert.match(missing, /Alan’s Way plugin: not installed/);
+  assert.match(missing, /Open Alan plugin: not installed/);
   assert.match(missing, /Browser host: not installed/);
   assert.match(missing, /Alan’s Workspace:/);
   assert.match(missing, /Hermes:/);

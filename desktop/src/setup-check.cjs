@@ -146,13 +146,13 @@ function serverRows({ appVersion, hostTarget = appVersion, server }) {
   else if (server.version && server.hostVersion && server.hostVersion !== server.version) rows.push(row(s, 'warn', 'The server’s browser is running an older version', 'Update the server to restart it.', 'update-server'));
   else if (server.version && server.hostVersion) rows.push(row(s, 'ok', 'The server’s browser is running'));
   const profiles = server.profiles || [];
-  if (!profiles.length) rows.push(row(s, 'warn', 'No Hermes profile on the server has the Alan’s Way Plugin', SETUP_PROMPT));
+  if (!profiles.length) rows.push(row(s, 'warn', 'No Hermes profile on the server has the Open Alan Plugin', SETUP_PROMPT));
   for (const p of profiles) {
     const prefix = profiles.length > 1 ? `${p.profile}: ` : '';
     if (p.checked === false) { rows.push(row(s, 'warn', `${prefix}Not checked (out of time)`, 'Check again later.')); continue; }
     for (const plugin of p.plugins || []) rows.push(pluginRow(s, prefix, plugin, server.pluginTag));
     rows.push(p.computerBackend === 'alans-way-computer'
-      ? row(s, 'ok', `${prefix}Computer use goes through the Alan’s Way Plugin`)
+      ? row(s, 'ok', `${prefix}Computer use goes through the Open Alan Plugin`)
       : row(s, 'warn', `${prefix}Computer use runs on Hermes’s built-in backend`, 'Update Hermes to a build with the computer-use provider API, then paste the setup prompt to your bot again.'));
   }
   // One audit per server; setup.sh names the profile in its own lines.

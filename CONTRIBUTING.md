@@ -1,6 +1,6 @@
 # Contributing
 
-Alan's Way has [four products](docs/products.md). Community and setup help: [Discord](https://discord.gg/jBQCPUsVE) · [openalan.com](https://openalan.com). All four products use the **[MIT License](LICENSE)**, Copyright (c) 2026 Alex Hansen; retain third-party notices. Read [SECURITY.md](SECURITY.md) before reporting a vulnerability.
+Open Alan has [four products](docs/products.md). Community and setup help: [Discord](https://discord.gg/jBQCPUsVE) · [openalan.com](https://openalan.com). All four products use the **[MIT License](LICENSE)**, Copyright (c) 2026 Alex Hansen; retain third-party notices. Read [SECURITY.md](SECURITY.md) before reporting a vulnerability.
 
 ## Choose the product and repository
 

@@ -26,7 +26,7 @@ test('fresh-install dialog never presents an empty plan as up to date', () => {
   const $ = renderPlan(view({}));
   assert.doesNotMatch($('update-all-copy').textContent, /Everything is up to date/);
   const rows = $('update-all-steps').children.map(p => p.textContent).join('\n');
-  for (const name of ['Alan’s Workspace', 'Hermes', 'Alan’s Way plugin', 'Browser host']) assert.ok(rows.includes(name), rows);
+  for (const name of ['Alan’s Workspace', 'Hermes', 'Open Alan plugin', 'Browser host']) assert.ok(rows.includes(name), rows);
   assert.match(rows, /not checked yet/i);
 });
 
