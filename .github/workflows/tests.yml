@@ -195,6 +195,12 @@ jobs:
         timeout-minutes: 3
       - run: npm run test:state-ordering
         timeout-minutes: 3
+      - run: npm run test:gateway-list
+        timeout-minutes: 3
+      - run: npm run test:native-chat
+        timeout-minutes: 3
+      - run: npm run test:unified-thread
+        timeout-minutes: 3
 
   desktop-windows:
     needs: changes

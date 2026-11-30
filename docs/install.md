@@ -14,7 +14,7 @@ You need what the first screen asks for:
 
 > **Before you start**<br>
 > You need one of these before setup can connect this computer.<br>
-> Your own Hermes server: a computer already running Hermes that you can reach over SSH or Tailscale. Read the setup steps · Use my own server<br>
+> Your own Hermes server: a computer already running Hermes that you can reach over SSH at its Tailscale IP address. Read the setup steps · Use my own server<br>
 > A claim code from openalan.com for a hosted bot. Paste a claim code
 
 For the own-server path, that means:
