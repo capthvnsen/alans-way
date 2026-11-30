@@ -509,7 +509,7 @@ let uiStateRevision = 0, uiStateSignature = '';
 // A newer renderer time origin replaces the ledger; older origins stay fenced.
 const settingsWriteCallers = new WeakMap();
 const settingsWriteFields = {
-  autoOpenLinks: ['autoOpenLinks'], autoTakeover: ['autoTakeover'], carrySignIns: ['carrySignIns'], compactBeforeSend: ['compactBeforeSend'],
+  autoOpenLinks: ['autoOpenLinks'], autoTakeover: ['autoTakeover'], carrySignIns: ['carrySignIns'], compactBeforeSend: ['compactBeforeSend'], unifiedThread: ['unifiedThread'],
   addresses: ['macSshHost', 'vpsBrowser', 'remoteUrl'], viewer: ['remoteUrl'],
 };
 // Explicit same-value choices also advance their field. A delayed tracked write
@@ -532,7 +532,7 @@ function settingsWriteEntry(event, token, checking = false, payload) {
   if (!checking) {
     const keys = Object.keys(payload).filter(key => !['_settingsWrite', '_settingsContext', '_settingsBase'].includes(key)).sort();
     const expectedKeys = token.slot === 'addresses' ? ['macSshHost', 'vpsBrowser'] : token.slot === 'viewer' ? ['remoteUrl'] : [token.slot];
-    if (JSON.stringify(keys) !== JSON.stringify(expectedKeys) || (token.slot in { autoOpenLinks: 1, autoTakeover: 1, carrySignIns: 1, compactBeforeSend: 1 } && typeof payload[token.slot] !== 'boolean')) throw Error('Invalid Settings save fields.');
+    if (JSON.stringify(keys) !== JSON.stringify(expectedKeys) || (token.slot in { autoOpenLinks: 1, autoTakeover: 1, carrySignIns: 1, compactBeforeSend: 1, unifiedThread: 1 } && typeof payload[token.slot] !== 'boolean')) throw Error('Invalid Settings save fields.');
   }
   const record = { sequence: token.sequence, slot: token.slot, status: checking ? 'not-applied' : 'admitted', expected: payload };
   ledger.slots.set(token.slot, record);

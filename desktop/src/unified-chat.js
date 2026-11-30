@@ -23,12 +23,13 @@
     onCopy = () => {},
     onOpenLink = () => {},
     onOpenHermesDesktop = () => {},
+    onChooseTelegram = () => {},
   }) {
     if (!root || !md) throw new Error('unified chat needs {root, md}');
     let state = null, disposed = false;
     let shown = CHUNK, pinned = true, growing = false;
     let nodes = new Map(), threadSig = '', liveSig = '', stateSig = '';
-    let seenBot = false, currentBot = '';
+    let seenBot = false, currentBot = '', pickerOpen = false, choosingTelegram = '', bindSig = '';
     const drafts = new Map();
 
     root.replaceChildren();
@@ -36,9 +37,18 @@
     root.setAttribute('aria-label', 'Unified chat');
     const head = el('div', 'nc-head uc-head');
     const title = el('div', 'uc-title');
-    head.append(title);
+    const changeTelegram = button('uc-change-telegram hidden', 'Change', () => {
+      pickerOpen = true;
+      renderTelegramBinding();
+      bindRow.querySelector('.uc-bind-option')?.focus();
+    });
+    changeTelegram.setAttribute('aria-label', 'Change Telegram chat');
+    head.append(title, changeTelegram);
     const laneNotice = el('div', 'nc-conn hidden');
     laneNotice.setAttribute('role', 'status');
+    const bindRow = el('div', 'uc-bind hidden');
+    bindRow.setAttribute('role', 'group');
+    bindRow.setAttribute('aria-label', 'Telegram chat choice');
     const scroller = el('div', 'nc-scroll');
     scroller.setAttribute('role', 'log');
     scroller.setAttribute('aria-label', 'Messages');
@@ -69,7 +79,7 @@
     sendBtn.setAttribute('aria-label', 'Send');
     sendBtn.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></svg>';
     composer.append(textarea, viaWrap, sendBtn);
-    root.append(head, laneNotice, middle, sendNote, composer);
+    root.append(head, laneNotice, bindRow, middle, sendNote, composer);
 
     const botKey = () => currentBot || 'new';
     const laneState = (lane) => state?.lanes?.[lane] || {};
@@ -334,6 +344,52 @@
       if (healths.size === 1 && healths.has('syncing')) return 'Still syncing. Try again in a moment.';
       return 'No gateway can send right now.';
     }
+    function chooseTelegram(sessionId) {
+      if (choosingTelegram) return;
+      choosingTelegram = sessionId;
+      renderTelegramBinding();
+      Promise.resolve(onChooseTelegram(sessionId)).then(() => { pickerOpen = false; }, () => {}).finally(() => {
+        choosingTelegram = '';
+        renderTelegramBinding();
+      });
+    }
+    function renderTelegramBinding() {
+      const candidates = Array.isArray(state?.telegramCandidates) ? state.telegramCandidates.filter((candidate) => candidate?.id) : [];
+      const bound = state?.telegramBound === true;
+      changeTelegram.classList.toggle('hidden', !bound);
+      const open = !bound || pickerOpen;
+      bindRow.classList.toggle('hidden', !open);
+      if (!open) {
+        bindSig = '';
+        bindRow.replaceChildren();
+        return;
+      }
+      const signature = JSON.stringify([bound, pickerOpen, choosingTelegram, candidates.map((candidate) => [candidate.id, candidate.title, candidate.lastActive])]);
+      if (signature === bindSig) return;
+      const focused = bindRow.contains(document.activeElement) ? document.activeElement.dataset.sessionId : '';
+      bindSig = signature;
+      bindRow.replaceChildren();
+      if (!candidates.length) {
+        bindRow.append(el('div', 'uc-bind-empty', 'No Telegram chat found for this server yet.'));
+        return;
+      }
+      const label = el('span', 'uc-bind-label', 'Which Telegram chat is this bot?');
+      const options = el('div', 'uc-bind-options');
+      for (const candidate of candidates) {
+        const item = button('uc-bind-option', '', () => chooseTelegram(candidate.id));
+        item.dataset.sessionId = candidate.id;
+        item.disabled = !!choosingTelegram;
+        const titleText = String(candidate.title || 'Telegram chat').slice(0, 80);
+        const timeText = candidate.lastActive ? dayLabel(candidate.lastActive) : '';
+        item.setAttribute('aria-label', `Use ${titleText}${timeText ? `, last message ${timeText}` : ''}`);
+        item.append(el('span', 'uc-bind-title', titleText));
+        if (timeText) item.append(el('span', 'uc-bind-time', timeText));
+        options.append(item);
+      }
+      bindRow.append(label, options);
+      if (focused) [...options.children].find((item) => item.dataset.sessionId === focused && !item.disabled)?.focus();
+    }
+
     function renderComposer() {
       const lane = sendLane();
       textarea.disabled = !lane;
@@ -351,6 +407,7 @@
       title.textContent = state.botName || 'Chat';
       root.setAttribute('aria-label', `${state.botName || 'Bot'} unified chat`);
       renderLaneNotice();
+      renderTelegramBinding();
       renderComposer();
       const count = state.messages?.length || 0;
       const emptyText = count || state.streaming ? '' : 'No messages yet. Say hello.';
@@ -372,6 +429,8 @@
         lanes: LANES.map((lane) => [lane, next.lanes?.[lane]?.health || '', next.lanes?.[lane]?.sendable === true, next.lanes?.[lane]?.reason || '']),
         sendVia: next.sendVia || '',
         streaming: next.streaming ? [next.streaming.lane || '', next.streaming.text || ''] : null,
+        telegramBound: next.telegramBound === true,
+        telegramCandidates: (next.telegramCandidates || []).map((candidate) => [candidate.id || '', candidate.title || '', candidate.lastActive || 0]),
       });
     }
     function resetForBot(key) {
@@ -382,6 +441,9 @@
       threadSig = liveSig = '';
       streamRow = streamBody = null;
       streamLane = '';
+      pickerOpen = false;
+      choosingTelegram = '';
+      bindSig = '';
       textarea.value = drafts.get(key) || '';
       grow();
     }

@@ -168,6 +168,37 @@ test('an existing Telegram binding is used without guessing and sendVia stays He
   assert.equal(h.controller.state().sendVia, 'hermes-desktop');
 });
 
+test('a Telegram binding can be chosen, validated, and cleared', async () => {
+  const h = controllerHarness({
+    sessions: [session('telegram_1', 'telegram'), session('telegram_2', 'telegram', { title: 'Second Telegram' })],
+    histories: { telegram_2: [row('telegram_2', 1, 'user', 'chosen telegram', 10)] },
+  });
+  h.controller.show({ botId: '1001', botName: 'Atlas' });
+  await ready(h.controller);
+  assert.equal(h.controller.state().telegramBound, false);
+  assert.deepEqual(h.controller.state().telegramCandidates.map((candidate) => candidate.id), ['telegram_1', 'telegram_2']);
+  assert.deepEqual(h.saved, []);
+
+  await assert.rejects(() => h.controller.command('telegramBinding', { sessionId: 'telegram_missing' }), /Choose one of the Telegram chats listed/);
+  await assert.rejects(() => h.controller.command('telegramBinding', { sessionId: 'not a session' }), /Choose one of the Telegram chats listed/);
+  await assert.rejects(() => h.controller.command('telegramBinding', {}), /Choose one of the Telegram chats listed/);
+  assert.deepEqual(h.saved, []);
+  assert.equal(h.controller.state().telegramBound, false);
+
+  await h.controller.command('telegramBinding', { sessionId: 'telegram_2' });
+  assert.deepEqual(h.saved, [['1001', 'telegram_2']]);
+  assert.equal(h.controller.state().telegramBound, true);
+  assert.equal(h.controller.state().lanes.telegram.health, 'live');
+  assert.deepEqual(h.controller.state().messages.filter((message) => message.lane === 'telegram').map((message) => message.text), ['chosen telegram']);
+
+  await h.controller.command('telegramBinding', { sessionId: '' });
+  assert.deepEqual(h.saved, [['1001', 'telegram_2'], ['1001', '']]);
+  assert.equal(h.controller.state().telegramBound, false);
+  assert.equal(h.controller.state().lanes.telegram.health, 'unavailable');
+  assert.equal(h.controller.state().messages.some((message) => message.lane === 'telegram'), false);
+  assert.deepEqual(h.controller.state().telegramCandidates.map((candidate) => candidate.id), ['telegram_1', 'telegram_2']);
+});
+
 test('the refresh timer follows pane and window visibility with injected timers', async () => {
   const h = controllerHarness({ sessions: [session('telegram_1', 'telegram')] });
   h.controller.show({ botId: '1001', botName: 'Atlas' });
