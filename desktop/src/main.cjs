@@ -2,7 +2,7 @@
 try { const { join } = require('node:path'); require('node:module').enableCompileCache?.(process.platform === 'linux' ? join(process.env.XDG_CACHE_HOME || join(require('node:os').homedir(), '.cache'), 'alans-way', 'compile-cache') : undefined); } catch {}
 const bootTimer = require('./boot-timing.cjs').createBootTimer();
 bootTimer.mark('process-start');
-const { SSH_OPTIONS: TAILNET_SSH_OPTIONS, hermesWebappUrl } = require('./tailnet.cjs');
+const { SSH_OPTIONS: TAILNET_SSH_OPTIONS, hermesWebappUrl, sshTailscaleNameError } = require('./tailnet.cjs');
 const { createWebappSignIn, signInToWebapp, SIGN_IN_ERRORS } = require('./webapp-signin.cjs');
 const { createWebappLink, createLaunchWatch, launchFragment } = require('./webapp-link.cjs');
 const { chatOnlyLaunchFragment, chatOnlyTarget, installChatOnly } = require('./webapp-chat-only.cjs');
@@ -1928,16 +1928,22 @@ function localRun(file, args, { timeoutMs = 10000 } = {}) {
     child.on('close', (code) => resolve({ code: code ?? -1, out, err }));
   });
 }
+function sshTargetRefusal(host, machine) {
+  return sshTailscaleNameError(host, machine) || 'Use a literal Tailscale IP address.';
+}
+function sshInputError(host, label, machine) {
+  return sshTailscaleNameError(host, machine) || `Enter the ${label} SSH address as user@Tailscale-IP.`;
+}
 // accept-new pins the first-seen host key without prompting (BatchMode cannot
 // ask). The wizard assigns the ssh host itself, so =yes would fail every new
 // peer with "Host key verification failed."
 function sshRun(host, remote, { timeoutMs = 15000 } = {}) {
-  if (!isSshTarget(host)) return Promise.resolve({ code: -1, out: '', err: 'Use a literal Tailscale IP address.' });
+  if (!isSshTarget(host)) return Promise.resolve({ code: -1, out: '', err: sshTargetRefusal(host, 'the server') });
   return localRun('ssh', [...TAILNET_SSH_OPTIONS, '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=accept-new', host, posixCommand(remote)], { timeoutMs });
 }
 // Env values travel only on stdin; the remote transaction preserves the file.
 function sshWrite(host, remotePath, content, { timeoutMs = 15000 } = {}) {
-  if (!isSshTarget(host)) return Promise.resolve({ code: -1, out: '', err: 'Use a literal Tailscale IP address.' });
+  if (!isSshTarget(host)) return Promise.resolve({ code: -1, out: '', err: sshTargetRefusal(host, 'the server') });
   return new Promise((resolve) => {
     const child = spawn('ssh', [...TAILNET_SSH_OPTIONS, '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=accept-new', host, require('./env-write.cjs').command], { timeout: timeoutMs, windowsHide: true });
     let out = '', err = '';
@@ -1966,9 +1972,9 @@ function testAgentPath() {
   const host = brokerTarget(prefs.vpsBrowser);
   const mac = (prefs.macSshHost || '').trim();
   if (!host) throw new Error('Save the broker SSH login first.');
-  if (!isSshTarget(host)) throw new Error('The saved VPS SSH address is invalid. Re-enter it as user@Tailscale-IP.');
+  if (!isSshTarget(host)) throw new Error(sshTailscaleNameError(host, 'the server') || 'The saved VPS SSH address is invalid. Re-enter it as user@Tailscale-IP.');
   if (!mac) throw new Error(`Enter this ${HOST_LABEL === 'windows' ? 'PC' : 'computer'}’s SSH address as your VPS reaches it.`);
-  if (!isSshTarget(mac)) throw new Error('The saved SSH address for this computer is invalid. Re-enter it as user@Tailscale-IP.');
+  if (!isSshTarget(mac)) throw new Error(sshTailscaleNameError(mac, 'this computer') || 'The saved SSH address for this computer is invalid. Re-enter it as user@Tailscale-IP.');
   return new Promise((resolve) => {
     const child = spawn('ssh', [...TAILNET_SSH_OPTIONS, '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=accept-new', host,
       `ssh ${TAILNET_SSH_OPTIONS.join(' ')} -o BatchMode=yes -o ConnectTimeout=6 -o StrictHostKeyChecking=accept-new ${cloudMigrate.shellQuote(mac)} 'echo AGENT_PATH_OK'`], { timeout: 30000, windowsHide: true });
@@ -2004,7 +2010,7 @@ async function runSetupCheck() {
   };
   const connection = { addresses: { server: serverHost, computer: computerHost }, reach: null, back: null };
   let server = null;
-  if (serverHost && !isSshTarget(serverHost)) connection.reach = { ok: false, detail: 'The saved address is invalid. Re-enter it as user@Tailscale-IP.' };
+  if (serverHost && !isSshTarget(serverHost)) connection.reach = { ok: false, detail: sshTailscaleNameError(serverHost, 'the server') || 'The saved address is invalid. Re-enter it as user@Tailscale-IP.' };
   else if (serverHost) {
     const probe = await sshRun(serverHost, 'echo CHECK_OK');
     connection.reach = probe.code === 0 && probe.out.includes('CHECK_OK')
@@ -2109,7 +2115,7 @@ function cloudConnectRun(diyHost) {
 async function cloudConnectOnce(diyHost, pending) {
   const cloud = { ...prefs.cloud };
   if (diyHost) {
-    if (!isSshTarget(diyHost)) throw new Error('Enter the server SSH address as user@Tailscale-IP.');
+    if (!isSshTarget(diyHost)) throw new Error(sshInputError(diyHost, 'server', 'the server'));
     cloud.diy = true;
     cloud.step = 'connect';
     prefs.cloud = cloud;
@@ -2476,12 +2482,13 @@ function registerIpc() {
           next.releaseChannel = value.releaseChannel;
         }
         let followed = '', vpsChanged = false;
-        if (typeof value.macSshHost === 'string' && value.macSshHost.trim() && !isSshTarget(value.macSshHost.trim())) throw new Error('Enter the Mac SSH address as user@Tailscale-IP.');
+        if (typeof value.macSshHost === 'string' && value.macSshHost.trim() && !isSshTarget(value.macSshHost.trim())) throw new Error(sshInputError(value.macSshHost.trim(), 'Mac', 'this computer'));
         if (value.vpsBrowser && typeof value.vpsBrowser === 'object') {
           const sshHost = String(value.vpsBrowser.sshHost || '').trim();
-          if (sshHost && !isSshTarget(sshHost)) throw new Error('Enter the VPS SSH address as user@Tailscale-IP.');
+          if (sshHost && !isSshTarget(sshHost)) throw new Error(sshInputError(sshHost, 'VPS', 'the server'));
           const brokerSshHost = String(value.vpsBrowser.brokerSshHost || '').trim();
-          if (brokerSshHost && (!isSshTarget(brokerSshHost) || !brokerSshHost.includes('@') || !sshHost.includes('@') || brokerSshHost.split('@')[0] === sshHost.split('@')[0])) throw new Error('Use explicit, different OS users for agent and browser broker SSH logins.');
+          if (brokerSshHost && !isSshTarget(brokerSshHost)) throw new Error(sshInputError(brokerSshHost, 'browser broker', 'the server'));
+          if (brokerSshHost && (!brokerSshHost.includes('@') || !sshHost.includes('@') || brokerSshHost.split('@')[0] === sshHost.split('@')[0])) throw new Error('Use explicit, different OS users for agent and browser broker SSH logins.');
           const scriptPath = String(value.vpsBrowser.scriptPath || '').trim();
           if (scriptPath && checkScriptPath(scriptPath)) throw new Error(checkScriptPath(scriptPath));
           // When the VM's SSH address moves to a different host, the noVNC
@@ -2925,7 +2932,7 @@ function registerIpc() {
         if (!host) throw new Error('Connect to the computer first.');
         // The OAuth flow prints a URL once; it opens in the user's browser here
         // while the remote waits, and cloud-model-check polls for the result.
-        if (!isSshTarget(host)) throw new Error('Use a literal Tailscale IP address.');
+        if (!isSshTarget(host)) throw new Error(sshTargetRefusal(host, 'the server'));
         if (!modelAuthChild) {
           modelAuthChild = spawn('ssh', [...TAILNET_SSH_OPTIONS, '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=accept-new', host, posixCommand(cloudModel.authLoginCommand())], { windowsHide: true });
           let seen = '', opened = false;

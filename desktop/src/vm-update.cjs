@@ -1,4 +1,4 @@
-const { SSH_OPTIONS: TAILNET_SSH_OPTIONS } = require('./tailnet.cjs');
+const { SSH_OPTIONS: TAILNET_SSH_OPTIONS, sshTailscaleNameError } = require('./tailnet.cjs');
 'use strict';
 
 // Drives a release update on every saved agent machine over SSH, before the
@@ -125,7 +125,7 @@ function createVmUpdater({ run = defaultRun, readScript = defaultReadScript, log
   // values reach it without touching the remote command line. Values are
   // reduced to plain text first; nothing in them can quote its way out.
   async function runGuestRaw(vm, { tag, check = false, doctor = false, hermesUpdate = false, plugins = false, vars = {}, timeoutMs = VM_TIMEOUT_MS, onProgress } = {}) {
-    if (!vm.local && !isSshTarget(String(vm.sshHost || '').trim())) return { ok: false, state: 'failed', error: 'The saved VM SSH address is invalid. Re-enter it as user@host or host.' };
+    if (!vm.local && !isSshTarget(String(vm.sshHost || '').trim())) return { ok: false, state: 'failed', error: sshTailscaleNameError(String(vm.sshHost || '').trim(), 'the VM') || 'The saved VM SSH address is invalid. Re-enter it as user@Tailscale-IP.' };
     if (!check && !doctor && !hermesUpdate && !plugins && !TAG_RE.test(String(tag))) return { ok: false, state: 'failed', error: `Refusing non-release tag "${tag}".` };
     const kind = await guestKind(vm);
     if (doctor && kind === 'windows') return { ok: false, error: 'windows' };

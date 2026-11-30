@@ -48,8 +48,9 @@ test('SSH env writes retain the destination gate, SSH policy and atomic JSON tra
   const { EventEmitter } = require('node:events');
   const source = fs.readFileSync(path.join(__dirname, '../src/main.cjs'), 'utf8');
   const calls = [];
-  const sshWrite = require('node:vm').runInNewContext(source.match(/function sshWrite\([^]*?\n}/)[0] + ';sshWrite', {
-    isSshTarget: host => host === 'allowed', TAILNET_SSH_OPTIONS: ['-o', 'ProxyCommand=none'],
+  const helpers = source.slice(source.indexOf('function sshTargetRefusal'), source.indexOf('// Env values travel only on stdin'));
+  const sshWrite = require('node:vm').runInNewContext(helpers + source.match(/function sshWrite\([^]*?\n}/)[0] + ';sshWrite', {
+    isSshTarget: host => host === 'allowed', TAILNET_SSH_OPTIONS: ['-o', 'ProxyCommand=none'], sshTailscaleNameError: require('../src/tailnet.cjs').sshTailscaleNameError,
     require: () => ({ command }),
     spawn: (file, args) => {
       const call = { file, args }; calls.push(call);

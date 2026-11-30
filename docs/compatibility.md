@@ -12,7 +12,7 @@ Two machines are involved and their OS choices are independent:
 | Hermes' home (agent side) | Linux VPS | verified — primary target; systemd units, X11/VNC desktop |
 | Hermes' home (agent side) | macOS VM via Tart | supported — `scripts/mac-vm-setup.sh` + `mac-guest-services.sh` (launchd); preview via `tart --vnc-experimental` + `mac-vm-preview.sh`; manual TCC grants required once |
 
-Networking: every SSH address is a Tailscale name or IP. The connect scripts refuse anything else and authorize the VPS key only from `100.64.0.0/10` and `fd7a:115c:a1e0::/48`.
+Networking: SSH runs only over Tailscale. The connect scripts accept a Tailscale IP or MagicDNS name for their own provisioning input and authorize the VPS key only from `100.64.0.0/10` and `fd7a:115c:a1e0::/48`. Addresses saved in the app or passed as `--mac-ssh` must be literal Tailscale IPs; run `tailscale ip -4` on the machine to find one.
 
 macOS notes: desktop-app control needs Accessibility and Screen Recording granted to Alan's Workspace (listed as `alans-way-localapp`) on the Mac itself (see the README). Remote SSH sessions need no grant, because computer use runs through the app's loopback API. Browser tabs need neither.
 

@@ -76,7 +76,7 @@ function toElectronCookies(cookies, pageUrl) {
 // Sign-in cookies only travel to a VM reached over the tailnet: a Tailscale
 // address (100.64.0.0/10, fd7a:115c:a1e0::/48). SSH config aliases and DNS
 // names are refused; callers may still inspect ssh -G for diagnostics.
-const { isTailnetHost, SSH_OPTIONS } = require('./tailnet.cjs');
+const { isTailnetHost, SSH_OPTIONS, sshTailscaleNameError } = require('./tailnet.cjs');
 const sshResolvedHostname = (configText) => (/^hostname\s+(\S+)\s*$/m.exec(String(configText || '')) || [])[1] || '';
 // Resolves the hostname ssh will actually dial for sshHost; '' when ssh -G fails.
 function resolveSshHostname(sshHost, run = (args) => new Promise((resolve) => {
@@ -141,7 +141,8 @@ let legacyBrokerWarned = false;
 function brokerTarget(cfg) {
   const host = cfg?.brokerSshHost || '';
   if (!host && process.env.HERMES_WORKSPACE_REQUIRE_BROKER_SSH !== '1') {
-    if (!cfg?.scriptPath || !isSshTarget(cfg?.sshHost)) throw new Error('Configure the VPS browser connection in Settings.');
+    if (!cfg?.scriptPath) throw new Error('Configure the VPS browser connection in Settings.');
+    if (!isSshTarget(cfg?.sshHost)) throw new Error(sshTailscaleNameError(cfg?.sshHost, 'the server') || 'Configure the VPS browser connection in Settings.');
     if (!legacyBrokerWarned) {
       legacyBrokerWarned = true;
       console.error('Legacy shared browser SSH login: provision a separate broker OS user, save its login in Settings, then set HERMES_WORKSPACE_REQUIRE_BROKER_SSH=1. Bot isolation is not enabled.');
@@ -150,7 +151,8 @@ function brokerTarget(cfg) {
   }
   const agentUser = (cfg?.sshHost || '').split('@');
   if (!host || !cfg?.scriptPath) throw new Error('Configure a separate browser broker SSH login in Settings.');
-  if (!isSshTarget(host) || !host.includes('@') || agentUser.length !== 2 || host.split('@')[0] === agentUser[0])
+  if (!isSshTarget(host)) throw new Error(sshTailscaleNameError(host, 'the server') || 'Use explicit, different OS users for the agent and browser broker SSH logins.');
+  if (!host.includes('@') || agentUser.length !== 2 || host.split('@')[0] === agentUser[0])
     throw new Error('Use explicit, different OS users for the agent and browser broker SSH logins.');
   return host;
 }

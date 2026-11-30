@@ -70,8 +70,10 @@ Rules for the whole job:
    my bot. The app runs setup outside the gateway over its saved SSH connection.
    Plan format: {"repoRef":"<resolved 40-character plugin commit>",
    "desktopRef":"<reviewed 40-character desktop commit>","args":["--bot-id",
-   "<id>","--mac-ssh","<user@computer>","--host-os","<mac|windows|linux>",
+   "<id>","--mac-ssh","<user@computer-tailscale-ip>","--host-os","<mac|windows|linux>",
    "--timezone","<confirmed IANA zone>","--bind","--proactive","<yes|no>"]}.
+   For --mac-ssh use the computer's literal Tailscale IPv4 address (run
+   tailscale ip -4 on the computer), never a .ts.net name or SSH alias.
    Add --profile and its name for a named profile. Include public key flags,
    --tone default, --keep-browser or --allow-desktop-actions only as the skill
    requires and the user explicitly chose; never add a desktop opt-in yourself.
@@ -130,7 +132,7 @@ Rules for the whole job:
    do not choose answers for me. Relay any display-stack prerequisite and
    obtain the required approval before installation.
 
-4. Give me the plan, the two SSH addresses, and the short app handoff.
+4. Give me the plan, both SSH addresses in user@100.x.y.z form, and the short app handoff.
    Setup verifies before scheduling its final restart through the real owner.
    Report its output; never claim a scheduled restart has already completed.
    Wait about a minute before my next message. For the post-restart audit, have
@@ -138,7 +140,8 @@ Rules for the whole job:
    in audit mode, so do not run it from this gateway. Continue the browser checks.
    Then give me these numbered checks:
    1. In the app, open Settings → Agent setup. Enter the server and computer
-      addresses you verified, click Save addresses, then Test agent path.
+      addresses you verified in user@100.x.y.z form (never .ts.net names),
+      click Save addresses, then Test agent path.
       It should confirm that the server reaches this computer over SSH.
    2. Message the bot in the app: "Open example.com in the workspace browser
       and tell me the page title." A tab with the bot's cursor should appear
@@ -189,12 +192,14 @@ the lifecycle guard or change its settings. This handoff overrides older skill
 instructions to execute setup inside the gateway.
 Give me a JSON setup plan for Settings → Agent setup → Finish setup and restart
 my bot. The app runs it outside the gateway over SSH:
-{"repoRef":"<resolved 40-character plugin commit>","desktopRef":"<reviewed 40-character desktop commit>","args":["--bot-id","<id>","--mac-ssh","<user@computer>","--host-os","<mac|windows|linux>","--timezone","<confirmed IANA zone>","--bind","--proactive","<yes|no>"]}
+{"repoRef":"<resolved 40-character plugin commit>","desktopRef":"<reviewed 40-character desktop commit>","args":["--bot-id","<id>","--mac-ssh","<user@computer-tailscale-ip>","--host-os","<mac|windows|linux>","--timezone","<confirmed IANA zone>","--bind","--proactive","<yes|no>"]}
+For --mac-ssh use the computer's literal Tailscale IPv4 address (run
+tailscale ip -4 on the computer), never a .ts.net name or SSH alias.
 Add --profile and its name when needed; include public key flags and other
 supported preferences only as the skill requires and I explicitly chose.
 Never add --allow-desktop-actions yourself. Resolve tag pins to exact commits.
 Do not include --restart; the app adds it outside the gateway. Give me both
-SSH addresses to save first. Hermes 0.21.x uses the same handoff. A Windows
+SSH addresses to save first, both in user@100.x.y.z form. Hermes 0.21.x uses the same handoff. A Windows
 server needs an external Git Bash shell; this app step needs POSIX SSH.
 
 For detailed app installation and human handoffs, fetch only
