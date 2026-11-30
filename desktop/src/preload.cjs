@@ -48,3 +48,14 @@ contextBridge.exposeInMainWorld('nativeChat', {
     return () => { ipcRenderer.removeListener('native:state', listener); };
   },
 });
+// Unified per-bot thread: projected display state and its small command
+// allowlist. Telegram stays read-only; the Hermes API key remains in main.
+contextBridge.exposeInMainWorld('unifiedChat', {
+  getState: () => ipcRenderer.invoke('unified:get'),
+  command: (name, value) => ipcRenderer.invoke('unified:command', name, value),
+  onState: (callback) => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('unified:state', listener);
+    return () => { ipcRenderer.removeListener('unified:state', listener); };
+  },
+});

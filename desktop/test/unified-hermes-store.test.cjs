@@ -103,13 +103,17 @@ test('a lane without a binding is unavailable and stays out of the thread', asyn
   assert.deepEqual(snapshot.messages.map((m) => m.lane), ['native']);
 });
 
-test('history reads page by offset until a short page', async () => {
+test('refresh reads only the latest page and keeps rows already loaded', async () => {
   const rows = [1, 2, 3, 4, 5].map((id) => row('api_1', id, 'user', `m${id}`, id));
   const client = fakeClient({ histories: { api_1: rows } });
   const store = createUnifiedHermesStore({ client, bindings: { nativeSessionId: 'api_1' }, pageSize: 2 });
   await store.refresh();
-  assert.deepEqual(client.calls.filter((c) => c.method === 'getMessages').map((c) => c.offset), [0, 2, 4]);
-  assert.deepEqual(store.snapshot().messages.map((m) => m.text), ['m1', 'm2', 'm3', 'm4', 'm5']);
+  assert.deepEqual(client.calls.filter((c) => c.method === 'getMessages').map((c) => [c.limit, c.offset]), [[2, 0]]);
+  assert.deepEqual(store.snapshot().messages.map((m) => m.text), ['m4', 'm5']);
+  rows.push(row('api_1', 6, 'assistant', 'm6', 6));
+  await store.refresh();
+  assert.deepEqual(client.calls.filter((c) => c.method === 'getMessages').map((c) => [c.limit, c.offset]), [[2, 0], [2, 0]]);
+  assert.deepEqual(store.snapshot().messages.map((m) => m.text), ['m4', 'm5', 'm6'], 'the earlier page stays after the newest page moves on');
 });
 
 test('candidates groups sessions by lane and marks only one Telegram candidate without choosing among two', async () => {

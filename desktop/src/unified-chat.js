@@ -261,7 +261,7 @@
     }
     function renderPicker() {
       const entries = laneEntries();
-      const signature = JSON.stringify([state?.sendVia || '', entries.map((entry) => [entry.lane, entry.health, !!entry.sendable])]);
+      const signature = JSON.stringify([state?.sendVia || '', entries.map((entry) => [entry.lane, entry.health, !!entry.sendable, entry.reason || ''])]);
       if (viaMenu.dataset.signature === signature && viaMenu.childElementCount) return;
       viaMenu.dataset.signature = signature;
       const focused = viaMenu.contains(document.activeElement) ? document.activeElement.dataset.lane : '';
@@ -278,7 +278,7 @@
         check.setAttribute('aria-hidden', 'true');
         item.append(label);
         if (!entry.sendable) {
-          const reason = LANE_REASON[entry.health] || 'Not available';
+          const reason = String(entry.reason || LANE_REASON[entry.health] || 'Not available').slice(0, 160);
           item.append(el('span', 'uc-via-reason', reason));
           item.setAttribute('aria-label', `${labelOf(entry.lane)}, ${reason}`);
         }
@@ -369,7 +369,7 @@
         botId: next.botId || '',
         botName: next.botName || '',
         messages: (next.messages || []).map((m) => [m.key, m.lane, m.sessionId, m.rowId, m.role, m.text, m.ts, m.state || '']),
-        lanes: LANES.map((lane) => [lane, next.lanes?.[lane]?.health || '', next.lanes?.[lane]?.sendable === true]),
+        lanes: LANES.map((lane) => [lane, next.lanes?.[lane]?.health || '', next.lanes?.[lane]?.sendable === true, next.lanes?.[lane]?.reason || '']),
         sendVia: next.sendVia || '',
         streaming: next.streaming ? [next.streaming.lane || '', next.streaming.text || ''] : null,
       });

@@ -4,7 +4,7 @@ const { normalizeRows, mergeThread, laneOfSession } = require('./unified-thread.
 
 const LANES = Object.freeze(['telegram', 'hermes-desktop', 'native']);
 const BINDING_KEYS = Object.freeze({ telegram: 'telegramSessionId', 'hermes-desktop': 'hermesSessionId', native: 'nativeSessionId' });
-const PAGE = 500, SESSION_PAGE = 200, BOT_CHAT = 'Bot Chat';
+const PAGE = 200, SESSION_PAGE = 200, BOT_CHAT = 'Bot Chat';
 const SESSION_ID = /^[\w.-]{1,128}$/;
 const SIGNIN_CODES = new Set(['unauthorized', 'signin', 'session_expired', 'needs_signin', 'auth_failed']);
 const str = (value, max = 4000) => typeof value === 'string' ? value.slice(0, max) : '';
@@ -19,21 +19,9 @@ function createUnifiedHermesStore({ client, bindings = {}, pageSize = PAGE } = {
   }));
   let activeRefresh = null;
 
-  async function readHistory(sessionId) {
-    const rows = [];
-    let offset = 0, previousSignature = '';
-    for (;;) {
-      const body = await client.getMessages(sessionId, { limit: pageSize, offset, order: 'latest' });
-      const page = Array.isArray(body?.data) ? body.data : [];
-      rows.push(...page);
-      offset += page.length;
-      if (page.length < pageSize) break;
-      const signature = `${page.length}:${page[0]?.id}:${page.at(-1)?.id}`;
-      // A malformed server must not turn an automatic full-history read into an endless loop.
-      if (signature === previousSignature) break;
-      previousSignature = signature;
-    }
-    return rows;
+  async function readLatest(sessionId) {
+    const body = await client.getMessages(sessionId, { limit: pageSize, offset: 0, order: 'latest' });
+    return Array.isArray(body?.data) ? body.data : [];
   }
 
   async function refreshNow() {
@@ -46,7 +34,9 @@ function createUnifiedHermesStore({ client, bindings = {}, pageSize = PAGE } = {
       }
       entry.health = 'syncing';
       try {
-        entry.messages = normalizeRows(lane, entry.sessionId, await readHistory(entry.sessionId));
+        // Refresh is capped to the newest page; rows already shown stay, so an
+        // active lane never drops older history out from under the reader.
+        entry.messages = mergeThread([normalizeRows(lane, entry.sessionId, await readLatest(entry.sessionId)), entry.messages]);
         entry.health = 'live';
       } catch (error) {
         entry.health = healthOfError(error);

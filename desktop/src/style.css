@@ -564,6 +564,7 @@ body.win32 .pane-actions{padding-right:140px}.chat-note.warn{height:auto;min-hei
 
 /* ── Alan's native chat ── */
 .native-pane{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.unified-pane{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .nc-head{position:relative;display:flex;align-items:center;gap:4px;padding:0 12px 6px 16px}
 .nc-switch{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;gap:6px;padding:6px 10px;border-radius:10px;font-size:12.5px;font-weight:550;color:#d9d9e0}
 .nc-switch:hover,.nc-switch[aria-expanded=true]{background:#17171a}

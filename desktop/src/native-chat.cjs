@@ -691,6 +691,8 @@ function createNativeChat({ dir, loadConfig = () => ({}), saveConfig = () => {},
       notify();
     },
     summary: () => ({ configured: configured(), hasKey: !!config.key, address: address(), status, error }),
+    // Main-process readers (the unified thread) share this client without ever seeing its key.
+    reader: () => api ? { listSessions: (...args) => api.listSessions(...args), getMessages: (...args) => api.getMessages(...args) } : null,
     async command(name, value) {
       if (!Object.hasOwn(commands, name)) throw new Error('Unknown native chat command.');
       return commands[name](value && typeof value === 'object' ? value : {});

@@ -39,6 +39,7 @@ const { armQuitWatchdog } = require('./update-quit.cjs');
 const { createQuitControl } = require('./quit-control.cjs');
 const releaseChannel = require('./release-channel.cjs');
 const { createNativeChat } = require('./native-chat.cjs');
+const { createUnifiedController } = require('./unified-controller.cjs');
 const { keyFiles, importKey } = require('./key-import.cjs');
 const { createSshForward } = require('./ssh-forward.cjs');
 const { parseBaseUrl, createHermesApi } = require('./hermes-api.cjs');
@@ -163,11 +164,11 @@ let activeTabId = 'home', canvasTab = 'browser', activeVpsTabId = '', apiError =
 // shows the DOM surface (the Telegram view then measures to zero and hides);
 // 'native' shows Alan's native chat on the Hermes Sessions API.
 let canvasReturn = 'browser';
-let nativeChat = null, hermesHub = null, gatewayLink = null, chatTarget = 'telegram', webappStatus = 'unconfigured', webappTarget = '', webappSignInError = '', webappSignInTried = false, webappPrivate = false, webappLinkTrying = false, webappLinkFailure = '', webappLinkStale = false, canvasView = null, canvasPage = '';
+let nativeChat = null, unifiedChat = null, hermesHub = null, gatewayLink = null, chatTarget = 'telegram', webappStatus = 'unconfigured', webappTarget = '', webappSignInError = '', webappSignInTried = false, webappPrivate = false, webappLinkTrying = false, webappLinkFailure = '', webappLinkStale = false, canvasView = null, canvasPage = '';
 // Hermes opens its API (8642) and Hermes Desktop (9120) only on the server's loopback: when a chat address points at this
 // computer and a server SSH login is saved, the app holds the port forward itself.
 const webappLink = createWebappLink({ run: sshRun, log: (text) => mainLog().write('hermes-webapp', text),
-  open: (link) => { const shown = chatTarget; try { openWebappLink(link); } finally { chatTarget = shown; } } });
+  open: (link) => { const shown = chatTarget; try { openWebappLink(link); } finally { chatTarget = shown; if (shown === 'unified') applySurface(); } } });
 const sshForward = createSshForward({ spawn, onChange: () => {
   if (isQuitting) return;
   pushNativeState(); broadcast();
@@ -252,7 +253,7 @@ const recordings = recorder.createRecordingStore(path.join(app.getPath('userData
 let pointerFeed, activityTimer, idleTimer, captchaTimer, onlineTimer;
 
 function readPreferences() {
-  const defaults = { bots: [], order: [], hidden: [], selectedBotId: '', accountId: '', remoteUrl: '', hermesWebappUrl: '', chatSurface: '', nativeTransport: '', remotePlatform: 'linux', chatWidth: 490, showBots: true, showBrowser: true, savedTabs: [], avatarLibrary: [], avatarPreferences: {}, locationDefault: 'approximate', sitePermissions: {}, browserExtensions: [], vpsBrowser: {}, agentIdleMinutes: 15, agentLastTabs: {}, canvasTabs: {}, chatSurfaces: {}, nativeSessions: {}, handoffs: [], downloads: [], updateSnoozedUntil: 0, releaseChannel: 'stable', vmUpdates: {}, versionCache: {}, desktopTrustedBots: [],
+  const defaults = { bots: [], order: [], hidden: [], selectedBotId: '', accountId: '', remoteUrl: '', hermesWebappUrl: '', chatSurface: '', nativeTransport: '', remotePlatform: 'linux', chatWidth: 490, showBots: true, showBrowser: true, savedTabs: [], avatarLibrary: [], avatarPreferences: {}, locationDefault: 'approximate', sitePermissions: {}, browserExtensions: [], vpsBrowser: {}, agentIdleMinutes: 15, agentLastTabs: {}, canvasTabs: {}, chatSurfaces: {}, nativeSessions: {}, unifiedThread: false, unifiedThreads: {}, handoffs: [], downloads: [], updateSnoozedUntil: 0, releaseChannel: 'stable', vmUpdates: {}, versionCache: {}, desktopTrustedBots: [],
     overseerBots: String(process.env.HERMES_OVERSEER_BOTS || '').split(',').map((id) => id.trim()).filter((id) => id && id.length <= 100) };
   const file = path.join(app.getPath('userData'), 'preferences.json');
   let text;
@@ -598,7 +599,7 @@ function getState() {
     // activeTabId keeps its wire meaning for the renderer: the surface on screen, 'vps' for Bot screen.
     canvasTab: shownCanvas(), canvasStrip: canvasStripTabs(shownCanvas(), webappCanvas()), webappCanvas: webappCanvas(), terminals: terminals.ids(), terminalNote, tunnelNote: sshForward.note(), activeTabId: shownCanvas() === 'screen' ? 'vps' : shownTabId(), activeVpsTabId, browserTabHost: shownCanvas() === 'screen' && vpsTabs.has(activeVpsTabId) ? 'vps' : HOST_LABEL, browserContentsId: (() => { const contents = tabs.get(shownTabId())?.view?.webContents; return contents && !contents.isDestroyed() ? contents.id : null; })(), browserTabId: shownCanvas() === 'screen' && vpsTabs.has(activeVpsTabId) ? activeVpsTabId : activeTabId, avatarLibrary: avatarStore.publicLibrary(), avatarPreferences: prefs.avatarPreferences,
     locationDefault: prefs.locationDefault, sitePermissions: prefs.sitePermissions, extensions: extensionStore?.list() || [], downloads: downloadStore.list(),
-    chatTarget, hermes: hermesSummary(), chatSurface: resolveChatSurface(prefs.chatSurface, webappStatus, !!nativeChat?.configured), hermesWebappUrl: prefs.hermesWebappUrl, webappStatus, nativeChat: nativeChat?.summary() || { configured: false }, nativeKeyFiles: keyFiles({ fs, home: os.homedir() }),
+    chatTarget, unifiedThread: prefs.unifiedThread === true, hermes: hermesSummary(), chatSurface: resolveChatSurface(prefs.chatSurface, webappStatus, !!nativeChat?.configured), hermesWebappUrl: prefs.hermesWebappUrl, webappStatus, nativeChat: nativeChat?.summary() || { configured: false }, nativeKeyFiles: keyFiles({ fs, home: os.homedir() }),
     webappSignIn: webappTarget ? webappSignIn.username(new URL(webappTarget).origin) : '', webappSignInError, webappPrivate, webappLinkTrying, webappLinkFailure, webappLinkStale,
     chatBotId: chatBotId(), hermesBot: builtinBot() ? { id: 'hermes', name: hermesBotName() } : null,
     recording: recording ? { tabId: recording.tabId, steps: recording.steps.length, startedAt: recording.startedAt } : null, recordings: recordings.list(),
@@ -730,6 +731,7 @@ function hermesBotName() {
   catch { return 'Hermes'; }
 }
 function showSurface(surface) {
+  unifiedChat?.hide();
   chatTarget = ({ 'hermes-desktop': 'webapp', native: 'native' })[surface] || 'telegram';
   syncWebapp();
   if (chatTarget !== 'native' || !nativeChat) return;
@@ -738,7 +740,16 @@ function showSurface(surface) {
   rememberNativeSession();
   nativeChat.activate();
 }
-const applySurface = () => showSurface(botSurface(chatBotId()));
+const unifiedPreferred = (id) => prefs?.unifiedThread === true && !!nativeChat?.configured && !!id && chatBotIds().includes(id);
+function showUnified(id) {
+  chatTarget = 'unified';
+  unifiedChat?.show({ botId: id, botName: nameForBot(id) || (id === 'hermes' ? hermesBotName() : '') });
+}
+const applySurface = () => {
+  const bot = chatBotId();
+  if (unifiedPreferred(bot)) showUnified(bot);
+  else showSurface(botSurface(bot));
+};
 function rememberNativeSession() {
   const bot = chatBotId(), id = nativeChat.activeId;
   if (chatTarget === 'native' && bot && id && prefs.nativeSessions[bot] !== id) { prefs.nativeSessions[bot] = id; savePreferencesSoon(); }
@@ -774,7 +785,7 @@ function openWebappLink(link) {
   const fragment = chatOnlyLaunchFragment(pasted);
   if (!fragment) throw new Error('No one-use link was found in what was pasted. Copy the whole http://…/webapp/launch#ticket=… line that hermes webapp --no-open prints on the Hermes host.');
   const launch = new URL(`webapp/launch${fragment}`, webappTarget);
-  chatTarget = 'webapp'; webappLinkStale = false;
+  unifiedChat?.hide(); chatTarget = 'webapp'; webappLinkStale = false;
   if (webappView) webappView.webContents.loadURL(launch.href).catch(() => {});
   else createWebappView(launch.href);
 }
@@ -2219,7 +2230,7 @@ function registerIpc() {
     trustSender(event);
     try {
       const result = await hermesHub.command(name, value);
-      if (['select', 'new-session'].includes(name) && result?.ok !== false) { chatTarget = 'hermes'; broadcast(); }
+      if (['select', 'new-session'].includes(name) && result?.ok !== false) { unifiedChat?.hide(); chatTarget = 'hermes'; broadcast(); }
       return result;
     } catch (error) { logError(`hermes ${String(name).slice(0, 40)}`, error); throw error; }
   });
@@ -2235,6 +2246,16 @@ function registerIpc() {
       return await nativeChat.command(name, value);
     }
     catch (error) { logError(`native ${String(name).slice(0, 40)}`, error); throw error; }
+  });
+  // The unified thread is a projection of the native controller plus read-only
+  // Telegram rows; it exposes no extra transport or credentials.
+  ipcMain.handle('unified:get', (event) => { trustSender(event); return unifiedChat?.state() || null; });
+  ipcMain.handle('unified:command', async (event, name, value) => {
+    trustSender(event);
+    if (!/^[a-zA-Z-]{1,40}$/.test(String(name || '')) || (value !== undefined && (value === null || typeof value !== 'object' || Array.isArray(value)))) throw new Error('Invalid unified chat command.');
+    if (!unifiedChat) throw new Error('Unified chat is not ready.');
+    try { return await unifiedChat.command(String(name), value || {}); }
+    catch (error) { logError(`unified ${String(name).slice(0, 40)}`, error); throw error; }
   });
   ipcMain.on('workspace:boot-mark', (event, name) => {
     try { trustSender(event); if (typeof name === 'string' && /^[\w-]{1,40}$/.test(name)) bootTimer.mark(name); } catch {}
@@ -2407,15 +2428,15 @@ function registerIpc() {
         if (same && (id === 'hermes' || value.surface !== undefined)) applySurface(); else await openBot(id);
         break;
       }
-      case 'show-telegram': chatTarget = 'telegram'; broadcast(); break;
-      case 'show-hermes': chatTarget = 'hermes'; broadcast(); break;
-      case 'show-webapp': chatTarget = 'webapp'; syncWebapp(); broadcast(); break;
+      case 'show-telegram': unifiedChat?.hide(); chatTarget = 'telegram'; broadcast(); break;
+      case 'show-hermes': unifiedChat?.hide(); chatTarget = 'hermes'; broadcast(); break;
+      case 'show-webapp': unifiedChat?.hide(); chatTarget = 'webapp'; syncWebapp(); broadcast(); break;
       case 'show-native': showSurface('native'); broadcast(); break;
       case 'webapp-retry': webappLink.reset(); await checkWebapp(); break;
       case 'native-import-key': {
         const result = importKey({ name: value.name, fs, home: os.homedir(), safeStorage, readBack: () => loadNativePersisted().key,
           save: (key) => nativeChat.configure({ ...(parseBaseUrl(nativeChat.summary().address) || { baseUrl: 'http://127.0.0.1:8642', profile: '' }), key }) });
-        syncForward(); applySurface(); broadcast(); return result;
+        unifiedChat?.reload(); syncForward(); applySurface(); broadcast(); return result;
       }
       case 'webapp-link': openWebappLink(value.url); break;
       case 'webapp-sign-in': {
@@ -2478,6 +2499,7 @@ function registerIpc() {
         if (typeof value.autoOpenLinks === 'boolean') next.autoOpenLinks = value.autoOpenLinks;
         if (typeof value.autoTakeover === 'boolean') next.autoTakeover = value.autoTakeover;
         if (typeof value.carrySignIns === 'boolean') next.carrySignIns = value.carrySignIns;
+        if (typeof value.unifiedThread === 'boolean') next.unifiedThread = value.unifiedThread;
         if (typeof value.compactBeforeSend === 'boolean') next.compactBeforeSend = value.compactBeforeSend;
         if (['5m', '1h'].includes(value.promptCacheTtl)) next.promptCacheTtl = value.promptCacheTtl;
         if (typeof value.primaryBotId === 'string') next.primaryBotId = next.bots.some((bot) => bot.id === value.primaryBotId) || value.primaryBotId === '' ? value.primaryBotId : next.primaryBotId;
@@ -2505,9 +2527,9 @@ function registerIpc() {
         const addressChanged = next.hermesWebappUrl !== prefs.hermesWebappUrl;
         persistSettingsPreferences(next);
         if (addressChanged) { webappSignIn.forget(); webappSignInError = ''; webappSignInTried = false; webappLink.reset(); webappLinkFailure = ''; checkWebapp().catch(error => logError('hermes-webapp', error)); }
-        if (nativeConfig) nativeChat.configure(nativeConfig);
+        if (nativeConfig) { nativeChat.configure(nativeConfig); unifiedChat?.reload(); }
         if (Object.hasOwn(value, 'compactBeforeSend') || Object.hasOwn(value, 'promptCacheTtl')) pushNativeState();
-        if (Object.hasOwn(value, 'chatSurface') || nativeConfig || (addressChanged && !next.hermesWebappUrl)) applySurface();
+        if (Object.hasOwn(value, 'chatSurface') || Object.hasOwn(value, 'unifiedThread') || nativeConfig || (addressChanged && !next.hermesWebappUrl)) applySurface();
         if (Object.hasOwn(value, 'releaseChannel')) {
           holdAppInstall(false);
           if (prefs.releaseChannel !== activeReleaseChannel) { update.available = ''; update.tag = ''; update.ready = false; appLatest = ''; }
@@ -3014,7 +3036,7 @@ function registerIpc() {
       prefs.bots = [...merged.values()];
       terminals.keepOnly(['_', ...prefs.bots.map((bot) => bot.id)]);
       const ids = prefs.bots.map((bot) => bot.id);
-      prefs.chatSurfaces = keepBots(prefs.chatSurfaces, ids); prefs.nativeSessions = keepBots(prefs.nativeSessions, ids);
+      prefs.chatSurfaces = keepBots(prefs.chatSurfaces, ids); prefs.nativeSessions = keepBots(prefs.nativeSessions, ids); prefs.unifiedThreads = keepBots(prefs.unifiedThreads, ids);
       if (value.selectedId && prefs.bots.some((bot) => bot.id === value.selectedId)) selectAgent(value.selectedId);
       if (!prefs.selectedBotId && prefs.bots.length && telegramStatus === 'connected') {
         const bot = prefs.bots.find((item) => !prefs.hidden.includes(item.id));
@@ -3980,6 +4002,8 @@ function createWindow() {
     if (name !== 'focus' && (prefs?.vpsBrowser?.brokerSshHost || prefs?.vpsBrowser?.sshHost)) refreshVpsTabs();
   });
   buildMenu();
+  for (const name of ['show', 'hide', 'minimize', 'restore', 'focus', 'blur']) win.on(name, () => unifiedChat?.syncVisibility());
+  win.on('focus', () => unifiedChat?.focus());
   signInGate.after(startApi);
   // Read the real pointer position, even over native child views or another app.
   // Sends only on movement, slows when still, and pauses while hidden.
@@ -4184,20 +4208,34 @@ else {
     };
     onlineTimer = setTimeout(pollOnline, linkWasOnline ? 5000 : 1000);
     onlineTimer.unref();
-    app.on('quit', () => gatewayLink.stop());
+    app.on('quit', () => { gatewayLink.stop(); unifiedChat?.stop(); });
     // Loads the last-open conversation from disk before the window exists, so it paints with no network.
     nativeChat = createNativeChat({
       dir: app.getPath('userData'), loadConfig: loadNativePersisted, saveConfig: saveNativePersisted,
       tunnelNote: () => sshForward.note(),
       apiFactory: createGatewayApiFactory({ restFactory: createHermesApi, link: gatewayLink, transport: () => ['websocket', 'sse'].includes(prefs.nativeTransport) ? prefs.nativeTransport : '' }),
-      openLink: (url) => openTelegramLink(url), copyText: (text) => clipboard.writeText(text), visible: () => chatTarget === 'native', compactEnabled: () => prefs.compactBeforeSend !== false, cacheTtlMs: () => promptCacheTtl() === '1h' ? 60 * 60 * 1000 : 5 * 60 * 1000,
+      openLink: (url) => openTelegramLink(url), copyText: (text) => clipboard.writeText(text), visible: () => ['native', 'unified'].includes(chatTarget), compactEnabled: () => prefs.compactBeforeSend !== false, cacheTtlMs: () => promptCacheTtl() === '1h' ? 60 * 60 * 1000 : 5 * 60 * 1000,
       notify: () => {
         pushNativeState();
+        unifiedChat?.noteNative();
         const native = nativeInbox(), summary = JSON.stringify([nativeChat.summary(), nativeChat.activeId, native]);
         if (summary === nativeSummary) return;
         nativeSummary = summary;
         rememberNativeSession(); notifyWaiting(native); broadcast();
       },
+    });
+    const pushUnifiedState = coalesce(() => {
+      if (win && !win.isDestroyed() && unifiedChat) win.webContents.send('unified:state', unifiedChat.state());
+    }, 30);
+    unifiedChat = createUnifiedController({
+      nativeChat,
+      getTelegramBinding: (botId) => prefs?.unifiedThreads?.[botId]?.telegramSessionId || '',
+      saveTelegramBinding: (botId, telegramSessionId) => {
+        prefs.unifiedThreads = { ...(prefs.unifiedThreads || {}), [botId]: { telegramSessionId } };
+        savePreferencesSoon();
+      },
+      windowVisible: () => !!(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized()),
+      notify: pushUnifiedState,
     });
     applySurface();
     createWindow();
