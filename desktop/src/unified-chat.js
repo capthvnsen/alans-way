@@ -357,7 +357,7 @@
       const candidates = Array.isArray(state?.telegramCandidates) ? state.telegramCandidates.filter((candidate) => candidate?.id) : [];
       const bound = state?.telegramBound === true;
       changeTelegram.classList.toggle('hidden', !bound);
-      const open = !bound || pickerOpen;
+      const open = Array.isArray(state?.telegramCandidates) && (!bound || pickerOpen);
       bindRow.classList.toggle('hidden', !open);
       if (!open) {
         bindSig = '';
@@ -430,7 +430,7 @@
         sendVia: next.sendVia || '',
         streaming: next.streaming ? [next.streaming.lane || '', next.streaming.text || ''] : null,
         telegramBound: next.telegramBound === true,
-        telegramCandidates: (next.telegramCandidates || []).map((candidate) => [candidate.id || '', candidate.title || '', candidate.lastActive || 0]),
+        telegramCandidates: next.telegramCandidates && next.telegramCandidates.map((candidate) => [candidate.id || '', candidate.title || '', candidate.lastActive || 0]),
       });
     }
     function resetForBot(key) {

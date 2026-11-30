@@ -108,7 +108,8 @@ function createUnifiedController({
       sendVia,
       streaming: running ? { lane: 'hermes-desktop', text: str(running.text, 100000) } : null,
       telegramBound: !!entry.telegramSessionId,
-      telegramCandidates: publicCandidates(entry.telegramCandidates),
+      // null until the server has listed them, so the pane never claims there are none while still loading.
+      telegramCandidates: entry.telegramCandidates,
     };
   }
 
@@ -137,7 +138,7 @@ function createUnifiedController({
         try { candidates = await storeFactory({ client, bindings: {}, pageSize }).candidates(); } catch { candidates = null; }
       }
       if (!current || token !== generation || current.botId !== entry.botId) return;
-      entry.telegramCandidates = publicCandidates(candidates?.telegram);
+      entry.telegramCandidates = candidates ? publicCandidates(candidates.telegram) : null;
       const listed = candidates?.['hermes-desktop'] || [];
       const shared = listed.find((session) => session.title === BOT_CHAT && validSession(session.id));
       const remembered = (nativeChat.getState().sessions || []).find((session) => session.shared && validSession(session.id));
@@ -173,7 +174,7 @@ function createUnifiedController({
     }
     generation++;
     if (timer) { timers.clearInterval(timer); timer = null; }
-    current = { botId, botName: str(botName, 200), shown: true, store: null, botChatId: '', telegramSessionId: '', telegramCandidates: [], sendVia: '', preparing: false, prepared: false, running: false, bindingBusy: false };
+    current = { botId, botName: str(botName, 200), shown: true, store: null, botChatId: '', telegramSessionId: '', telegramCandidates: null, sendVia: '', preparing: false, prepared: false, running: false, bindingBusy: false };
     prepare(current, generation).catch(() => {});
   }
 
