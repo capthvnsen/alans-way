@@ -120,7 +120,7 @@ test('a failed gateway restart after an API key write is an error, not success',
     },
   });
   vm.runInContext(source, context);
-  const result = await context.cloudWriteEnv('user@192.0.2.10', 'ANTHROPIC_API_KEY', 'sk-ant-fixture');
+  const result = await context.cloudWriteEnv(`user@${require('./tailnet-fixture.cjs').ip}`, 'ANTHROPIC_API_KEY', 'sk-ant-fixture');
   assert.equal(result.ok, false);
   assert.match(result.detail, /key was saved.*agent could not be restarted/i);
   assert.match(result.detail, /Restart Hermes on the server, or run setup again/);
@@ -137,7 +137,7 @@ test('model sign-in is bounded, and cancel or replacement kills and invalidates 
   const start = main.indexOf('  const runCommand = async');
   const end = main.indexOf('\n  // Failed actions', start);
   const commandSource = main.slice(start, end);
-  const prefs = { onboarded: false, cloud: { step: 'model' }, vpsBrowser: { sshHost: 'user@192.0.2.10' } };
+  const prefs = { onboarded: false, cloud: { step: 'model' }, vpsBrowser: { sshHost: `user@${require('./tailnet-fixture.cjs').ip}` } };
   const timers = [], children = [], killed = [], authStatusReads = [];
   const setTimer = (fn, ms) => { const timer = { fn, ms, cleared: false, unref() { return this; } }; timers.push(timer); return timer; };
   const context = vm.createContext({
