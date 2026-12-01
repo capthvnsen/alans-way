@@ -137,6 +137,24 @@ test('showing a prepared entry reopens its Bot Chat after native chat moved away
   assert.deepEqual(h.controller.state().messages.map((m) => m.text), ['shared bot reply']);
 });
 
+test('an active Bot Chat reply makes the Hermes lane not sendable', async () => {
+  const h = controllerHarness({ nativeMessages: [{ id: 2, role: 'assistant', text: 'before', ts: 20 }] });
+  h.controller.show({ botId: '1001', botName: 'Atlas' });
+  await ready(h.controller);
+  h.native._state.run = { status: 'running', text: 'working', tool: '', messageId: 'msg-1' };
+  h.controller.noteNative();
+
+  const lane = h.controller.state().lanes['hermes-desktop'];
+  assert.equal(lane.sendable, false);
+  assert.equal(lane.reason, 'Wait for the reply, or stop it, before sending again.');
+  assert.deepEqual(h.controller.state().streaming, { lane: 'hermes-desktop', text: 'working' });
+  const sends = h.native.calls.filter(([name]) => name === 'send').length;
+  await assert.rejects(() => h.controller.command('send', { lane: 'hermes-desktop', text: 'typed while busy' }), /Wait for the reply, or stop it/);
+  assert.equal(h.native.calls.filter(([name]) => name === 'send').length, sends);
+  await h.controller.command('stop', {});
+  assert.deepEqual(h.native.calls.filter(([name]) => name === 'stop'), [['stop', { sessionId: 'local-bot' }]]);
+});
+
 test('a Telegram read failure leaves the Hermes lane live and keeps older Telegram rows', async () => {
   const histories = { telegram_1: [row('telegram_1', 1, 'user', 'kept telegram row', 10)] };
   const h = controllerHarness({

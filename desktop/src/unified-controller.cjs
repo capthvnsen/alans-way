@@ -9,6 +9,7 @@ const BOT_CHAT = 'Bot Chat';
 const SESSION_ID = /^[\w.-]{1,128}$/;
 const BOT_ID = /^[\w-]{1,100}$/;
 const TELEGRAM_REASON = 'Sending via Telegram comes later.';
+const ACTIVE_RUN_REASON = 'Wait for the reply, or stop it, before sending again.';
 const NATIVE_REASON = 'Native chat is not part of this thread yet.';
 const str = (value, max = 200) => typeof value === 'string' ? value.slice(0, max) : '';
 const validSession = (value) => SESSION_ID.test(String(value || ''));
@@ -90,16 +91,16 @@ function createUnifiedController({
     const telegramMessages = (storeState?.messages || []).filter((message) => message.lane === 'telegram');
     const messages = mergeThread({ telegram: telegramMessages, 'hermes-desktop': hermesMessages });
     const hermes = nativeHealth(nativeState, entry);
-    const hermesSendable = !!entry.botChatId && nativeChat.configured && hermes.health !== 'unavailable';
+    const running = entry.botChatId && nativeState.activeId === entry.botChatId ? nativeState.run : null;
+    const hermesSendable = !!entry.botChatId && nativeChat.configured && hermes.health !== 'unavailable' && !running;
     const telegramHealth = storeState?.lanes?.telegram?.health || (entry.telegramSessionId ? 'syncing' : 'unavailable');
     const lanes = {
       telegram: { health: telegramHealth, sendable: false, reason: TELEGRAM_REASON },
-      'hermes-desktop': { health: hermes.health, sendable: hermesSendable, ...(hermes.reason ? { reason: hermes.reason } : {}) },
+      'hermes-desktop': { health: hermes.health, sendable: hermesSendable, ...(running ? { reason: ACTIVE_RUN_REASON } : hermes.reason ? { reason: hermes.reason } : {}) },
       native: { health: 'unavailable', sendable: false, reason: NATIVE_REASON },
     };
     const sendable = { 'hermes-desktop': hermesSendable };
     const sendVia = entry.sendVia && lanes[entry.sendVia]?.sendable ? entry.sendVia : defaultSendLane(messages, sendable);
-    const running = entry.botChatId && nativeState.activeId === entry.botChatId ? nativeState.run : null;
     return {
       botId: entry.botId,
       botName: entry.botName,
@@ -273,6 +274,7 @@ function createUnifiedController({
       case 'retry': return keyCommand('retry', value.key);
       case 'delete': return keyCommand('cancel', value.key);
       case 'cancel': return keyCommand('cancel', value.key);
+      case 'stop': return nativeChat.command('stop', { sessionId: current.botChatId });
       case 'copy': return nativeChat.command('copy', { text: value.text });
       case 'open-link': return nativeChat.command('open-link', { url: value.url });
       default: throw new Error('Unknown unified chat command.');

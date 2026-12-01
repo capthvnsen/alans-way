@@ -135,6 +135,26 @@ const until = async (read, why, ms = 20000) => {
     await until(async () => (await rows()).some((item) => item.lane === 'hermes-desktop' && item.text.includes(text) && !/Queued|Sending/.test(item.text)), 'sent Hermes row');
     assert.equal(mock.requests.some((request) => request.path === `/api/sessions/${telegram.meta.id}/chat/stream`), false, 'nothing is sent through the Telegram lane');
 
+    const streamCount = () => mock.requests.filter((request) => request.method === 'POST' && request.path === `/api/sessions/${botChat.meta.id}/chat/stream`).length;
+    const beforeBusy = streamCount();
+    mock.streamDelayMs = 1500;
+    const busyText = 'unified fixture busy reply';
+    await run(`(() => { const box = document.querySelector('#unified-pane textarea'); box.value = ${JSON.stringify(busyText)}; box.dispatchEvent(new Event('input')); box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
+    await until(async () => !!(await unified())?.streaming, 'busy reply running');
+    await until(() => visible('#unified-pane .nc-stop'), 'unified Stop while running');
+    assert.equal(await visible('#unified-pane .nc-send'), false, 'Send is replaced while the reply runs');
+    assert.equal((await unified()).lanes['hermes-desktop'].sendable, false, 'the running lane is not sendable');
+
+    const whileBusy = 'typed while the reply runs';
+    await run(`(() => { const box = document.querySelector('#unified-pane textarea'); box.value = ${JSON.stringify(whileBusy)}; box.dispatchEvent(new Event('input')); box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.equal(await run(`document.querySelector('#unified-pane textarea').value`), whileBusy, 'the busy composer keeps what was typed');
+    assert.equal(streamCount(), beforeBusy + 1, 'no second send reaches Hermes while the reply runs');
+    await run(`document.querySelector('#unified-pane .nc-stop').click()`);
+    await until(async () => !(await unified())?.streaming, 'busy reply stopped');
+    mock.streamDelayMs = 0;
+    assert.equal(await run(`document.querySelector('#unified-pane textarea').value`), whileBusy, 'the draft survives stopping the reply');
+
     mock.sessions.delete(telegram.meta.id);
     mock.sessions.delete(otherTelegram.id);
     await run(`unifiedChat.command('telegramBinding', { sessionId: '' })`);
@@ -157,7 +177,7 @@ const until = async (read, why, ms = 20000) => {
     await until(async () => (await native()).activeId === botChat.meta.id, 'unified reopens Bot Chat');
     await until(async () => (await rows()).some((item) => item.lane === 'hermes-desktop' && item.text.includes('hermes fixture middle')), 'the shared Hermes row is visible again');
 
-    console.log('PASS: unified thread settings switch, Telegram picker, lane merge, Bot Chat sending, and Bot Chat reopening.');
+    console.log('PASS: unified thread settings switch, Telegram picker, lane merge, Bot Chat sending, busy composer safety, and Bot Chat reopening.');
     mock.close();
     quitFixture();
   } catch (error) {

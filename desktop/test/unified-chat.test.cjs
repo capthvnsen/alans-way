@@ -163,15 +163,16 @@ const baseState = (overrides = {}) => ({
   ...overrides,
 });
 
-function harness() {
+function harness({ onSend } = {}) {
   document.activeElement = null;
   const root = new FakeNode('div');
-  const calls = { send: [], sendVia: [], retry: [], delete: [], cancel: [], copy: [], openLink: [] };
+  const calls = { send: [], sendVia: [], retry: [], delete: [], cancel: [], copy: [], openLink: [], stop: [] };
   const view = UnifiedChat.create({
     root,
     md: markdownit({ html: false, linkify: true }),
-    onSend: (value) => calls.send.push(value),
+    onSend: onSend || ((value) => calls.send.push(value)),
     onSendVia: (lane) => calls.sendVia.push(lane),
+    onStop: () => calls.stop.push(true),
     onRetry: (key) => calls.retry.push(key),
     onDelete: (key) => calls.delete.push(key),
     onCancel: (key) => calls.cancel.push(key),
@@ -252,6 +253,45 @@ test('choosing a picker lane reports it, and a composer send goes out on the cho
   h.composer.requestSubmit();
   assert.deepEqual(h.calls.send, [{ lane: 'hermes-desktop', text: 'hello there' }]);
   assert.equal(h.textarea.value, '');
+  h.view.dispose();
+});
+
+test('a running reply shows Stop, keeps the draft editable, and does not send', () => {
+  const h = harness();
+  h.view.setState(baseState({
+    sendVia: 'hermes-desktop',
+    lanes: lanes({ 'hermes-desktop': { health: 'live', sendable: false, reason: 'Wait for the reply, or stop it, before sending again.' } }),
+    streaming: { lane: 'hermes-desktop', text: 'working' },
+  }));
+  const send = h.root.findAll((node) => node.className.split(/\s+/).includes('nc-send'))[0];
+  const stop = h.root.findAll((node) => node.className.split(/\s+/).includes('nc-stop'))[0];
+  assert.ok(stop, 'the composer has the same Stop affordance as native chat');
+  assert.equal(send.classList.contains('hidden'), true);
+  assert.equal(stop.classList.contains('hidden'), false);
+  assert.equal(h.textarea.disabled, false, 'the typed draft stays editable while the reply runs');
+
+  h.textarea.value = 'typed while busy';
+  h.textarea.dispatchEvent(new FakeEvent('input'));
+  h.composer.requestSubmit();
+  assert.deepEqual(h.calls.send, []);
+  assert.equal(h.textarea.value, 'typed while busy');
+  stop.click();
+  assert.deepEqual(h.calls.stop, [true]);
+  h.view.dispose();
+});
+
+test('a rejected send restores the composer text and saved draft', async () => {
+  const h = harness({ onSend: (value) => { h?.calls.send.push(value); return Promise.reject(new Error('not sent')); } });
+  h.view.setState(baseState({ sendVia: 'hermes-desktop' }));
+  h.textarea.value = 'keep what I typed';
+  h.textarea.dispatchEvent(new FakeEvent('input'));
+  h.composer.requestSubmit();
+  await tick(); await tick();
+
+  assert.equal(h.textarea.value, 'keep what I typed');
+  h.view.setState(baseState({ botId: 'bot-2', sendVia: 'hermes-desktop' }));
+  h.view.setState(baseState({ botId: 'bot-1', sendVia: 'hermes-desktop' }));
+  assert.equal(h.textarea.value, 'keep what I typed', 'the restored text is the saved draft too');
   h.view.dispose();
 });
 
