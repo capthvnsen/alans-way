@@ -247,6 +247,21 @@ test('host: an approved batch with a commit risk inside a flow step is refused w
   } finally { await tab.close(); }
 });
 
+test('host: an over-cap approved batch is refused without consuming its approval', real, async () => {
+  const tab = await openTab('/gate');
+  try {
+    const { harnessApproval, bindApproval } = require('./approval-fixture.cjs');
+    const snap = await stack.raw(`/v1/tabs/${tab.t.id}/snapshot`);
+    const body = { tabId: tab.t.id, epoch: tab.t.epoch, action: 'batch', steps: Array.from({ length: 26 }, () => ({ action: 'read' })), approval: harnessApproval(tab.t) };
+    bindApproval(body, snap);
+    const r = await stack.raw(`/v1/tabs/${tab.t.id}/actions`, 'POST', body);
+    assert.match(r.error, /at most 25 steps/);
+    const again = await stack.raw(`/v1/tabs/${tab.t.id}/actions`, 'POST', body);
+    assert.match(again.error, /at most 25 steps/, 'the approval nonce was not consumed by the over-cap batch');
+    assert.doesNotMatch(again.error, /approval_invalid/);
+  } finally { await tab.close(); }
+});
+
 test('host: malformed flow steps are refused with 400 before any step runs', real, async () => {
   const tab = await openTab('/nopromo');
   try {

@@ -9,7 +9,7 @@ const fs = require('node:fs'),
   crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { CDP, AGENT_BROWSER_FLAGS, screenshotClip } = require('../src/cdp.cjs');
-const { pageReadFailure, normalizeUrl, agentPageUrl, redactTabForBot, cdpMethodError, normalizeHost, requireActor, requireAgentRead, requireAgentClaim, reviewedHandoff, isAuthorized, hostShouldReload, errorMessage, TAB_UNRESPONSIVE_MESSAGE, requireResponsiveTab, evaluateForTab, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, cdpChallengeSafe, viewerUrl } = require('../src/core.cjs');
+const { pageReadFailure, normalizeUrl, agentPageUrl, redactTabForBot, cdpMethodError, normalizeHost, requireActor, requireAgentRead, requireAgentClaim, reviewedHandoff, isAuthorized, hostShouldReload, errorMessage, TAB_UNRESPONSIVE_MESSAGE, requireResponsiveTab, clearUnresponsiveTab, evaluateForTab, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, cdpChallengeSafe, viewerUrl } = require('../src/core.cjs');
 const agentInputModule = require('../src/agent-input.cjs');
 const { isReadOnlyScript } = require('../src/commit-patterns.cjs');
 const batchFlow = require('../src/batch-flow.cjs');
@@ -230,6 +230,11 @@ async function serve() {
     // browser command bound is the cheap signal available here; the timed-out
     // script may still run later, so the tab is not trusted again.
     wc.executeJavaScript = (expression) => evaluateForTab(t, execute, expression);
+    const navigationListener = (m) => {
+      if (tabs.get(t.id) !== t) { cdp.listeners.delete(navigationListener); return; }
+      if (m.sessionId === wc.sessionId && m.method === 'Page.frameNavigated' && m.params?.frame && !m.params.frame.parentId) clearUnresponsiveTab(t);
+    };
+    cdp.listeners.add(navigationListener);
     tabs.set(t.id, t);
     sessionOwner.set(wc.sessionId, { tab: t, targetId: data.targetId });
     // Dialog and navigation events need Page enabled, including on a tab
@@ -519,8 +524,11 @@ async function serve() {
     const wc = tab.view.webContents;
     requireActor(tab, botId, body.epoch, true, overseer);
     requireResponsiveTab(tab);
-    if (depth === 0 && body.action === 'batch' && Array.isArray(body.steps)) {
-      try { batchFlow.validateBatch(body.steps.slice(0, 25), { approved: body.approval !== undefined }); } catch (error) { throw fail(error.message); }
+    if (depth === 0 && body.action === 'batch') {
+      const steps = Array.isArray(body.steps) ? body.steps : [];
+      if (steps.length > 25) throw fail('A batch can hold at most 25 steps; split it.');
+      if (!steps.length) throw fail('batch needs a non-empty steps array (max 25).');
+      try { batchFlow.validateBatch(steps, { approved: body.approval !== undefined }); } catch (error) { throw fail(error.message); }
     }
     if (depth === 0) input.approve(tab, body);
     const finish = async (payload, opts) => depth > 0 ? { ...payload, ...(opts?.clicked ? { clicked: opts.clicked } : {}) } : { ...payload, ...(await actionEffect(tab, { ...opts, held: body.generation })) };

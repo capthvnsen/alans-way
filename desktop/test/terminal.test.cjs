@@ -12,7 +12,7 @@ test('this computer: the user’s shell under script, sized by fixed arguments',
   assert.deepEqual(mac.args.slice(0, 4), ['-c', 'cat | script "$@"', 'sh', '-q']);
   assert.deepEqual(mac.args.slice(-5), ['sh', '100', '30', '/bin/zsh', '-l']);
   const linux = terminalCommand({ platform: 'linux', env: { SHELL: '/bin/zsh' }, cols: 100, rows: 30, exists });
-  assert.equal(linux.args[3], '-qfc');
+  assert.equal(linux.args[3], '-qefc');
   assert.match(linux.args[4], /^'\/bin\/sh' '-c' '[^']+' 'sh' '100' '30' '\/bin\/zsh' '-l'$/);
   assert.equal(linux.args[5], '/dev/null');
 });
@@ -86,14 +86,39 @@ test('one session per bot: output, input, resize, and kill when the bot goes', (
 });
 
 
-test('process exits and explicit closes report different causes', () => {
+test('process exits pass their code and signal through; explicit closes report the user', () => {
   const children = [], exits = [];
   const terminals = createTerminals({ spawnProcess: () => { children.push(fakeChild()); return children.at(-1); }, build: () => ({ file: 'x', args: [] }), onData() {}, onExit: (id, cause) => exits.push([id, cause]) });
-  terminals.start('process');
-  children[0].emit('close');
+  terminals.start('clean');
+  children[0].emit('close', 0, null);
+  terminals.start('failed');
+  children[1].emit('close', 255, null);
+  terminals.start('signaled');
+  children[2].emit('close', null, 'SIGTERM');
+  terminals.start('errored');
+  children[3].emit('error', new Error('spawn failed'));
   terminals.start('closed');
   terminals.kill('closed');
-  assert.deepEqual(exits, [['process', 'process'], ['closed', 'user']]);
+  assert.deepEqual(exits, [
+    ['clean', { code: 0, signal: null }],
+    ['failed', { code: 255, signal: null }],
+    ['signaled', { code: null, signal: 'SIGTERM' }],
+    ['errored', 'process'],
+    ['closed', 'user'],
+  ]);
+});
+
+test('a nonzero inner shell exit status is reported', { skip: process.platform === 'win32', timeout: 5000 }, async () => {
+  const os = require('node:os'), fs = require('node:fs'), path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'term-exit-'));
+  const shell = path.join(dir, 'shell.sh');
+  fs.writeFileSync(shell, '#!/bin/sh\nexit 7\n', { mode: 0o755 });
+  try {
+    const cause = await new Promise((resolve) => {
+      createTerminals({ waitMs: 50, build: (options) => terminalCommand({ ...options, env: { SHELL: shell } }), onData() {}, onExit: (_id, cause) => resolve(cause) }).start('1');
+    });
+    assert.deepEqual(cause, { code: 7, signal: null });
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 // A real pty: the shell must not run its startup files (and so draw a prompt or banner) before the pane has told us its size.

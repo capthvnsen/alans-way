@@ -963,8 +963,8 @@ test('attaching an agent popup starts its idle clock', async () => {
   const source = fs.readFileSync(path.join(__dirname, '../scripts/vps-browser-host.cjs'), 'utf8');
   const attach = vm.runInNewContext(source.slice(source.indexOf('async function attach('), source.indexOf('  const newTarget =')) + '\nattach', {
     Date: { now: () => 1000000 }, tabs: new Map(), sessionOwner: new Map(), AUTO_ATTACH: {},
-    cdp: { page: async () => ({ sessionId: 's', command: async () => ({}) }) },
-    syncFetch: async () => {}, syncTrack: async () => {},
+    cdp: { listeners: new Set(), page: async () => ({ sessionId: 's', command: async () => ({}) }) },
+    clearUnresponsiveTab: () => {}, syncFetch: async () => {}, syncTrack: async () => {},
   });
   assert.equal((await attach({ id: 'popup', targetId: 'target', controller: 'agent' })).agentSince, 1000000);
   assert.equal((await attach({ id: 'old', targetId: 'target', controller: 'agent', agentSince: 900000 })).agentSince, 900000);

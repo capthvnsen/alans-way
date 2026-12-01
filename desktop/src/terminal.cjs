@@ -19,8 +19,9 @@ function terminalCommand({ platform = process.platform, env = process.env, sshHo
   if (platform === 'win32') return { unavailable: 'Terminal is not available on Windows yet.' };
   if (sshHost && !isSshTarget(sshHost)) return { unavailable: sshTailscaleNameError(sshHost, 'the server') || 'The saved SSH address is not valid. Re-enter it as user@Tailscale-IP.' };
   const program = sshHost ? ['ssh', '-tt', ...sshOptions, '-o', 'ConnectTimeout=8', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', '-o', 'StrictHostKeyChecking=accept-new', '--', sshHost] : [userShell(env, exists), '-l'];
-  const inner = ['/bin/sh', '-c', 'stty cols "$1" rows "$2"; tty >&3; read -r _ <&3; shift 2; "$@"; echo done >&3', 'sh', String(size(cols, 80, 500)), String(size(rows, 24, 200)), ...program];
-  const script = platform === 'darwin' ? ['-q', '/dev/null', ...inner] : ['-qfc', inner.map(quote).join(' '), '/dev/null'];
+  const inner = ['/bin/sh', '-c', 'stty cols "$1" rows "$2"; tty >&3; read -r _ <&3; shift 2; "$@"; s=$?; echo done >&3; exit "$s"', 'sh', String(size(cols, 80, 500)), String(size(rows, 24, 200)), ...program];
+  // -e on util-linux makes script return the program's exit status; without it a dropped ssh (255) looks like a clean exit.
+  const script = platform === 'darwin' ? ['-q', '/dev/null', ...inner] : ['-qefc', inner.map(quote).join(' '), '/dev/null'];
   return { file: '/bin/sh', args: ['-c', 'cat | script "$@"', 'sh', ...script] };
 }
 
@@ -79,7 +80,7 @@ function createTerminals({ platform = process.platform, spawnProcess = spawn, ki
       child.stdio[3].on('data', (chunk) => { for (const line of String(chunk).split('\n').filter(Boolean)) { if (session.tty === null) { session.tty = /^\/dev\/[\w/]+$/.test(line) ? line : ''; session.timer = setTimeout(session.go, waitMs).unref(); if (session.pending) this.resize(id, ...session.pending); } else if (!session.grace) { child.stdin.end(); session.grace = setTimeout(() => end(id, session), 1000); } } });
       for (const stream of [child.stdin, child.stdout, child.stderr, child.stdio[3]]) stream.on('error', () => {});
       child.once('error', (error) => { emit(`${error.message}\r\n`); end(id, session); });
-      child.once('close', () => end(id, session));
+      child.once('close', (code, signal) => end(id, session, false, { code, signal }));
       return { ok: true };
     },
     input(id, data) {

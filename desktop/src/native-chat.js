@@ -5,6 +5,7 @@
   const policy = typeof module !== 'undefined' && module.exports ? require('./compact-policy.cjs') : window.CompactPolicy;
   const gatewayList = typeof module !== 'undefined' && module.exports ? require('./gateway-list.js') : window.GatewayList;
   const parts = typeof module !== 'undefined' && module.exports ? require('./chat-parts.js') : window.ChatParts;
+  const ipcErrorMessage = typeof module !== 'undefined' && module.exports ? require('./ipc-error.js').ipcErrorMessage : window.ipcErrorMessage;
   const {
     parseDirective, renderMarkdown, setupMarkdown, blocks, widgetElement, createMarkdownView,
     el, button, exactTime, dayLabel, GAP, CHUNK, reconcileChildren, bindComposer, messageBubble,
@@ -132,7 +133,7 @@
 
     async function command(name, value = {}) {
       try { return await api.command(name, value); }
-      catch (error) { flash(String(error?.message || error).replace(/^Error invoking remote method '[^']+': (?:\w*Error: )?/, '')); return null; }
+      catch (error) { flash(ipcErrorMessage(error)); return null; }
     }
     function flash(text) {
       notice.textContent = text;

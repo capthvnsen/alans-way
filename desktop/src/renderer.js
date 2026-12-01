@@ -7,7 +7,7 @@ let state, lastRecording = null, resumeToasts = new Set(), stoppedRecordingAt = 
 const $ = (id) => document.getElementById(id);
 function element(tag, className, text) { const el = document.createElement(tag); if (className) el.className = className; if (text !== undefined) el.textContent = text; return el; }
 function toast(message) { $('toast').textContent = message; $('toast').classList.remove('hidden'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.add('hidden'), 5000); }
-async function command(name, value = {}) { try { return await api.command(name, value); } catch (error) { toast(error.message); } }
+async function command(name, value = {}) { try { return await api.command(name, value); } catch (error) { toast(ipcErrorMessage(error)); } }
 const remoteName = () => (state?.remotePlatform === 'mac' ? 'Mac VM' : 'VPS');
 const hostName = (host) => (host === 'vps' || host === 'remote' ? remoteName() : ({ mac: 'Mac', windows: 'PC', linux: 'local computer' })[host] || 'this computer');
 const thisComputer = () => hostName(state?.hostLabel || 'mac');
@@ -882,7 +882,7 @@ function renderCloudOnboarding(card, actions, cloud) {
     const check = async (extra = {}) => {
       const request = ++attempt;
       status.textContent = 'Checking…';
-      const result = await api.command('cloud-connect', extra).catch(error => ({ host: extra.host, detail: String(error?.message || error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') }));
+      const result = await api.command('cloud-connect', extra).catch(error => ({ host: extra.host, detail: ipcErrorMessage(error) }));
       if (request !== attempt || !status.isConnected) return;
       if (cloud.diy && result?.host !== input.value.trim()) { status.textContent = ''; return; }
       status.textContent = result?.detail || '';
@@ -1563,7 +1563,7 @@ async function runSettingsAction(button, status, task, busy = 'Saving…', succe
     status.textContent = success; return { ok: true, result };
   } catch (error) {
     if (!current()) return { ok: false, stale: true };
-    status.classList.add('error'); status.textContent = String(error?.message || error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
+    status.classList.add('error'); status.textContent = ipcErrorMessage(error);
     return { ok: false };
   } finally {
     pendingSettingsActions.delete(status);
@@ -2116,7 +2116,7 @@ function showAddBot() {
       const result = await api.command('open-username', { username: input.value.trim() });
       if (result?.ok !== true) throw new Error('Telegram did not open the bot. Try again.');
       if (form.isConnected) closeModal();
-    } catch (failure) { error.textContent = failure.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''); }
+    } catch (failure) { error.textContent = ipcErrorMessage(failure); }
     finally { submit.disabled = false; input.disabled = false; submit.textContent = 'Open bot'; }
   };
   $('modal-body').append(form); input.focus();
@@ -2323,9 +2323,9 @@ $('update-all-go').onclick = () => {
     // holds the lock or when nothing is behind; that goes back to the plan.
     api.command('update-all').then((reply) => {
       if (reply?.refused) { updateAllView = 'plan'; toast(reply.refused); }
-    }).catch((error) => { updateAllError = error?.message || String(error); })
+    }).catch((error) => { updateAllError = ipcErrorMessage(error); })
       .then(() => api.getState()).then(render)
-      .catch((error) => { state.updateAll = { busy: false, steps: [] }; updateAllError ||= error?.message || String(error); renderUpdateAll(); });
+      .catch((error) => { state.updateAll = { busy: false, steps: [] }; updateAllError ||= ipcErrorMessage(error); renderUpdateAll(); });
   }
   else command('update-all-restart');
 };
@@ -2373,7 +2373,7 @@ function renderWebappHelp() {
       if (open.disabled) return;
       open.disabled = true; problem.textContent = '';
       try { await api.command('webapp-link', { url: link.value }); webappLinkDraft = ''; link.value = ''; }
-      catch (error) { problem.textContent = String(error?.message || error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''); }
+      catch (error) { problem.textContent = ipcErrorMessage(error); }
       finally { open.disabled = false; }
     };
     open.onclick = send; link.onkeydown = (event) => { if (event.key === 'Enter') send(); };
@@ -2549,16 +2549,16 @@ function mountUnified(botId) {
   unifiedViewBot = botId;
   if (!window.UnifiedChat || !window.unifiedChat || !window.markdownit) return;
   unifiedView = window.UnifiedChat.create({ root: $('unified-pane'), md: window.markdownit({ html: false, linkify: true }),
-    onSend: ({ lane, text }) => window.unifiedChat.command('send', { lane, text }).catch((error) => { toast(error.message); throw error; }),
-    onSendVia: (lane) => window.unifiedChat.command('sendVia', { lane }).catch((error) => toast(error.message)),
-    onRetry: (key) => window.unifiedChat.command('retry', { key }).catch((error) => toast(error.message)),
-    onDelete: (key) => window.unifiedChat.command('delete', { key }).catch((error) => toast(error.message)),
-    onCancel: (key) => window.unifiedChat.command('cancel', { key }).catch((error) => toast(error.message)),
-    onStop: () => window.unifiedChat.command('stop', {}).catch((error) => toast(error.message)),
+    onSend: ({ lane, text }) => window.unifiedChat.command('send', { lane, text }).catch((error) => { toast(ipcErrorMessage(error)); throw error; }),
+    onSendVia: (lane) => window.unifiedChat.command('sendVia', { lane }).catch((error) => toast(ipcErrorMessage(error))),
+    onRetry: (key) => window.unifiedChat.command('retry', { key }).catch((error) => toast(ipcErrorMessage(error))),
+    onDelete: (key) => window.unifiedChat.command('delete', { key }).catch((error) => toast(ipcErrorMessage(error))),
+    onCancel: (key) => window.unifiedChat.command('cancel', { key }).catch((error) => toast(ipcErrorMessage(error))),
+    onStop: () => window.unifiedChat.command('stop', {}).catch((error) => toast(ipcErrorMessage(error))),
     onCopy: (text) => window.unifiedChat.command('copy', { text }).catch(() => {}),
-    onOpenLink: (url) => window.unifiedChat.command('open-link', { url }).catch((error) => toast(error.message)),
+    onOpenLink: (url) => window.unifiedChat.command('open-link', { url }).catch((error) => toast(ipcErrorMessage(error))),
     onOpenHermesDesktop: () => command('show-webapp'),
-    onChooseTelegram: (sessionId) => window.unifiedChat.command('telegramBinding', { sessionId }).catch((error) => { toast(error.message); throw error; }),
+    onChooseTelegram: (sessionId) => window.unifiedChat.command('telegramBinding', { sessionId }).catch((error) => { toast(ipcErrorMessage(error)); throw error; }),
   });
   if (unifiedState?.botId === botId) unifiedView.setState(unifiedState);
 }
@@ -2578,7 +2578,10 @@ new ResizeObserver(() => fitTabs()).observe($('tabs'));
 // the tab click, its shortcut or the Start button; restoring the tab or switching bots never starts one.
 // xterm (~485 KB) is loaded lazily on first terminal open or output so cold boot does not parse it.
 const terminalViews = new Map();
+const terminalExitCauses = new Map();
 const terminalPending = new Map();
+const terminalExitClean = cause => !!cause && typeof cause === 'object' && cause.code === 0 && !cause.signal;
+const terminalExitMessage = cause => terminalExitClean(cause) ? 'Terminal session ended' : 'Terminal disconnected';
 let terminalFocus = false, terminalLast = { id: '', shown: false }, xtermLoader = null;
 function loadXterm() {
   if (typeof window.Terminal === 'function' && window.FitAddon?.FitAddon) return Promise.resolve();
@@ -2595,7 +2598,7 @@ function loadXterm() {
         const view = terminalView(id);
         for (const ev of events) {
           if (ev.type === 'data') view.term.write(ev.data);
-          else { view.term.write('\r\n[Terminal disconnected]\r\n'); view.size = ''; }
+          else { view.term.write(`\r\n[${terminalExitMessage(ev.cause)}]\r\n`); view.size = ''; }
         }
       }
       terminalPending.clear();
@@ -2649,28 +2652,32 @@ function renderTerminal() {
   if (focus) { terminalFocus = false; view.term.focus(); }
 }
 function renderTerminalIdle(ended) {
-  const windows = state.platform === 'win32', server = (state.vpsBrowser?.sshHost || '').trim();
-  $('terminal-idle-text').textContent = windows ? 'Terminal is not available on Windows yet.' : state.terminalNote || (ended ? 'Terminal disconnected.' : `Open a shell on ${server ? `the agent server (${server})` : 'this computer'}.`);
-  $('terminal-start').textContent = ended ? 'Reconnect' : 'Start terminal';
+  const windows = state.platform === 'win32', server = (state.vpsBrowser?.sshHost || '').trim(), id = state.selectedBotId || '_';
+  const clean = ended && terminalExitClean(terminalExitCauses.get(id));
+  $('terminal-idle-text').textContent = windows ? 'Terminal is not available on Windows yet.' : state.terminalNote || (ended ? `${terminalExitMessage(terminalExitCauses.get(id))}.` : `Open a shell on ${server ? `the agent server (${server})` : 'this computer'}.`);
+  $('terminal-start').textContent = ended ? (clean ? 'Start again' : 'Reconnect') : 'Start terminal';
   $('terminal-start').hidden = windows;
 }
-$('terminal-start').onclick = () => { terminalFocus = true; loadXterm(); window.terminal.start(state.selectedBotId || '_'); };
+$('terminal-start').onclick = () => { terminalFocus = true; terminalExitCauses.delete(state.selectedBotId || '_'); loadXterm(); window.terminal.start(state.selectedBotId || '_'); };
 window.terminal.onData((id, data) => {
+  terminalExitCauses.delete(id);
   if (typeof window.Terminal === 'function' && window.FitAddon?.FitAddon) { terminalView(id).term.write(data); return; }
   const list = terminalPending.get(id) || []; list.push({ type: 'data', data }); terminalPending.set(id, list); loadXterm();
 });
 window.terminal.onExit((id, cause) => {
   if (cause === 'user') {
     terminalPending.delete(id);
+    terminalExitCauses.delete(id);
     const view = terminalViews.get(id);
     if (view) { view.term.dispose?.(); view.host.remove(); terminalViews.delete(id); }
     return;
   }
+  terminalExitCauses.set(id, cause);
   if (typeof window.Terminal === 'function' && window.FitAddon?.FitAddon) {
-    const view = terminalViews.get(id); if (view) { view.term.write('\r\n[Terminal disconnected]\r\n'); view.size = ''; }
+    const view = terminalViews.get(id); if (view) { view.term.write(`\r\n[${terminalExitMessage(cause)}]\r\n`); view.size = ''; }
     return;
   }
-  const list = terminalPending.get(id); if (list) list.push({ type: 'exit' });
+  const list = terminalPending.get(id); if (list) list.push({ type: 'exit', cause });
 });
 new ResizeObserver(() => { for (const id of terminalViews.keys()) fitTerminal(id); }).observe($('terminal-panel'));
 // A narrow pane scrolls the Canvas strip; keep the selected tab in view.
@@ -2678,4 +2685,4 @@ function showSelectedCanvasTab() { $('canvas-tabs').querySelector('[aria-selecte
 new ResizeObserver(showSelectedCanvasTab).observe($('canvas-tabs'));
 new ResizeObserver(() => { if (state) fitTabs(); }).observe(document.querySelector('.tab-bar'));
 window.addEventListener('resize', scheduleLayout);
-api.getState().then((next) => { render(next); api.bootMark?.('ui-interactive'); }).catch((error) => toast(error.message));
+api.getState().then((next) => { render(next); api.bootMark?.('ui-interactive'); }).catch((error) => toast(ipcErrorMessage(error)));

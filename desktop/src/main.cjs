@@ -17,7 +17,7 @@ const { pathToFileURL, fileURLToPath } = require('node:url');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const { spawn, execFileSync } = require('node:child_process');
-const { pageReadFailure, readCapped, normalizeUrl, agentPageUrl, agentHostBarrier, faviconTarget, faviconQueue, redactTabForBot, continuedOnVm, cdpMethodError, parseRemoteUrl, isSshTarget, normalizeHost, requireActor: requireActorCore, requireAgentRead, requireAgentClaim, takeoverDelay, reviewedHandoff, isAuthorized, sanitizeBots, errorMessage, TAB_UNRESPONSIVE_MESSAGE, requireResponsiveTab, followVmRemoteUrl, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, cdpChallengeSafe } = require('./core.cjs');
+const { pageReadFailure, readCapped, normalizeUrl, agentPageUrl, agentHostBarrier, faviconTarget, faviconQueue, redactTabForBot, continuedOnVm, cdpMethodError, parseRemoteUrl, isSshTarget, normalizeHost, requireActor: requireActorCore, requireAgentRead, requireAgentClaim, takeoverDelay, reviewedHandoff, isAuthorized, sanitizeBots, errorMessage, TAB_UNRESPONSIVE_MESSAGE, requireResponsiveTab, clearUnresponsiveTab, followVmRemoteUrl, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, cdpChallengeSafe } = require('./core.cjs');
 const { createAvatarStore, AVATAR_SCHEME } = require('./avatar-store.cjs');
 const { sameOriginWindow, queueWithDeadline, resolveChatSurface, usableSurfaces, surfaceForBot, inboxRow, canvasStripTabs, keepBots, writePrivateJson, normalizePreferences, coalesce, createSaver, createRetry, hostAllowed, fileUrlMatches, linuxTrayUsable, pollTier, watchChange, tailscaleSshHost, tailscaleSshHostAsync, createPointerFeed, createFeaturePoller } = require('./shell-support.cjs');
 const { buildAgentPrompt } = require('./agent-prompt.cjs');
@@ -31,7 +31,7 @@ const cloudModel = require('./cloud-model.cjs');
 const { profileInventoryCommand } = require('./env-write.cjs');
 const { posixCommand } = require('./remote-shell.cjs');
 const cloudTelegram = require('./cloud-telegram.cjs');
-const { openUsernameScript } = require('./telegram-open.cjs');
+const { openUsernameScript, createTelegramOpenQueue } = require('./telegram-open.cjs');
 const macUpdate = require('./mac-update.cjs');
 const setupCheck = require('./setup-check.cjs');
 const { createLog } = require('./main-log.cjs');
@@ -1185,7 +1185,7 @@ function createTab({ url = 'about:blank', filePath = '', openerId = '', botId = 
     if (liveBrowserFrames()) tab.navigationUrl = '';
     tab.loading = false; installViewerDrop(); savePreferencesSoon(); broadcast();
   });
-  view.webContents.on('did-navigate', (_event, url) => { tab.navigationUrl = ''; tab.recoveryUrl = ''; tab.refs.clear(); tab.snapshotStamp = null; tab.scan = null; tab.lastRead = null; tab.favicon = ''; tab.faviconSeq = (tab.faviconSeq || 0) + 1; tab.generation++; const pdfTitle = pdfUrlTitle(url); if (pdfTitle) tab.title = pdfTitle; if (tab.controller === 'agent') { view.webContents.executeJavaScript(tintScript(true)).catch(() => {}); scheduleVpsMirror(); } broadcast(); });
+  view.webContents.on('did-navigate', (_event, url) => { clearTimeout(unresponsiveTimer); clearUnresponsiveTab(tab); tab.documentStamp = (tab.documentStamp || 0) + 1; tab.navigationUrl = ''; tab.recoveryUrl = ''; tab.refs.clear(); tab.snapshotStamp = null; tab.scan = null; tab.lastRead = null; tab.favicon = ''; tab.faviconSeq = (tab.faviconSeq || 0) + 1; tab.generation++; const pdfTitle = pdfUrlTitle(url); if (pdfTitle) tab.title = pdfTitle; if (tab.controller === 'agent') { view.webContents.executeJavaScript(tintScript(true)).catch(() => {}); scheduleVpsMirror(); } broadcast(); });
   view.webContents.on('page-favicon-updated', (event, favicons) => { resolveFavicon(tab, favicons).catch(() => {}); });
   view.webContents.on('did-navigate-in-page', () => { tab.generation++; if (tab.controller === 'agent') scheduleVpsMirror(); broadcast(); });
   view.webContents.on('did-fail-load', (_e, code, description, url, isMainFrame) => {
@@ -1198,8 +1198,9 @@ function createTab({ url = 'about:blank', filePath = '', openerId = '', botId = 
   let unresponsiveTimer;
   view.webContents.on('unresponsive', () => {
     clearTimeout(unresponsiveTimer);
+    const documentStamp = tab.documentStamp || 0;
     unresponsiveTimer = setTimeout(() => {
-      if (view.webContents.isDestroyed() || !tabs.has(tab.id) || tab.unresponsive) return;
+      if (view.webContents.isDestroyed() || !tabs.has(tab.id) || tab.unresponsive || (tab.documentStamp || 0) !== documentStamp) return;
       tab.unresponsive = true;
       tab.loading = false;
       tab.refs.clear(); tab.snapshotStamp = null; tab.scan = null; tab.lastRead = null; tab.generation++;
@@ -1210,12 +1211,13 @@ function createTab({ url = 'about:blank', filePath = '', openerId = '', botId = 
   // A heavy page can freeze for a few seconds and come back; the tab is usable again when it does.
   view.webContents.on('responsive', () => {
     clearTimeout(unresponsiveTimer);
-    if (!tab.unresponsive) return;
-    tab.unresponsive = false;
-    if (tab.error === TAB_UNRESPONSIVE_MESSAGE) tab.error = '';
+    if (!clearUnresponsiveTab(tab)) return;
     broadcast();
   });
   view.webContents.on('render-process-gone', () => {
+    clearTimeout(unresponsiveTimer);
+    clearUnresponsiveTab(tab);
+    tab.documentStamp = (tab.documentStamp || 0) + 1;
     tab.recoveryUrl = tab.navigationUrl || view.webContents.getURL() || tab.requestedUrl;
     tab.navigationUrl = ''; tab.loading = false;
     tab.refs.clear(); tab.snapshotStamp = null; tab.scan = null; tab.lastRead = null; tab.generation++;
@@ -1629,14 +1631,12 @@ function trustSender(event) {
     if (!expected || event.senderFrame !== event.sender.mainFrame || !fileUrlMatches(event.sender.getURL(), expected)) throw new Error('untrusted');
   } catch { throw new Error('Untrusted workspace request.'); }
 }
-let telegramOpenTurn = Promise.resolve();
+const enqueueTelegramOpen = createTelegramOpenQueue(openTelegramBot, { timeoutMs: 20000 });
 async function openBot(id) {
   if (!prefs.bots.some((bot) => bot.id === id)) throw new Error('Select a verified Telegram bot.');
   selectAgent(id);
   savePreferences(); broadcast();
-  const turn = telegramOpenTurn.then(() => openTelegramBot(id));
-  telegramOpenTurn = turn.catch(() => {});
-  return turn;
+  return enqueueTelegramOpen(id);
 }
 async function openTelegramBot(id) {
   const selected = await boundedJs(telegramView.webContents, `(() => {
@@ -3421,8 +3421,11 @@ async function performStep(tab, body, botId, depth, isAborted) {
   requireResponsiveTab(tab);
   const wc = tab.view.webContents;
   if (depth === 0) await syncDialogGuard(tab);
-  if (depth === 0 && body.action === 'batch' && Array.isArray(body.steps)) {
-    try { batchFlow.validateBatch(body.steps.slice(0, 25), { approved: body.approval !== undefined }); } catch (error) { throw Object.assign(error, { status: 400 }); }
+  if (depth === 0 && body.action === 'batch') {
+    const steps = Array.isArray(body.steps) ? body.steps : [];
+    if (steps.length > 25) throw Object.assign(new Error('A batch can hold at most 25 steps; split it.'), { status: 400 });
+    if (!steps.length) throw Object.assign(new Error('batch needs a non-empty steps array (max 25).'), { status: 400 });
+    try { batchFlow.validateBatch(steps, { approved: body.approval !== undefined }); } catch (error) { throw Object.assign(error, { status: 400 }); }
   }
   if (depth === 0) agentInput.approve(tab, body);
   const reply = (payload) => depth > 0 ? payload : actionReply(tab, payload);

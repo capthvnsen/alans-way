@@ -427,6 +427,12 @@ function markUnresponsiveTab(tab) {
   tab.snapshotStamp = null; tab.scan = null; tab.lastRead = null;
   tab.generation = (tab.generation || 0) + 1;
 }
+function clearUnresponsiveTab(tab) {
+  if (!tab.unresponsive) return false;
+  tab.unresponsive = false;
+  if (tab.error === TAB_UNRESPONSIVE_MESSAGE) tab.error = '';
+  return true;
+}
 async function evaluateForTab(tab, execute, expression) {
   requireResponsiveTab(tab);
   try { return await execute(expression); }
@@ -461,4 +467,4 @@ function hostShouldReload(mtime, started, inFlight) {
   return inFlight === 0 && Number(mtime) > Number(started);
 }
 
-module.exports = { pageReadFailure, readCapped, normalizeUrl, agentPageUrl, agentHostBarrier, faviconTarget, faviconQueue, redactTabForBot, cdpMethodError, parseRemoteUrl, isSshTarget, normalizeHost, requireActor, requireAgentRead, requireAgentClaim, takeoverDelay, reviewedHandoff, continuedOnVm, isAuthorized, sanitizeBots, retargetMissingTab, needsContinuedEpoch, hostShouldReload, errorMessage, TAB_UNRESPONSIVE_MESSAGE, tabUnresponsiveError, requireResponsiveTab, markUnresponsiveTab, evaluateForTab, followVmRemoteUrl, HANDBACK_REASONS, HANDBACK_MS, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, viewerUrl, cdpChallengeSafe };
+module.exports = { pageReadFailure, readCapped, normalizeUrl, agentPageUrl, agentHostBarrier, faviconTarget, faviconQueue, redactTabForBot, cdpMethodError, parseRemoteUrl, isSshTarget, normalizeHost, requireActor, requireAgentRead, requireAgentClaim, takeoverDelay, reviewedHandoff, continuedOnVm, isAuthorized, sanitizeBots, retargetMissingTab, needsContinuedEpoch, hostShouldReload, errorMessage, TAB_UNRESPONSIVE_MESSAGE, tabUnresponsiveError, requireResponsiveTab, markUnresponsiveTab, clearUnresponsiveTab, evaluateForTab, followVmRemoteUrl, HANDBACK_REASONS, HANDBACK_MS, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, viewerUrl, cdpChallengeSafe };
