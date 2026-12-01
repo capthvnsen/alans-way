@@ -7,6 +7,7 @@ const { SSH_OPTIONS: TAILNET_SSH_OPTIONS, sshTailscaleNameError } = require('./t
 // per-VM status. All SSH is BatchMode with pinned host keys, exactly like
 // vps-browser.cjs and watchdog.cjs.
 const { spawn } = require('node:child_process');
+const { trackChild } = require('./child-process-registry.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const { isSshTarget } = require('./core.cjs');
@@ -64,7 +65,7 @@ function parseResultLine(output) {
 
 function defaultRun(bin, args, { input, timeoutMs = 45000, onStdout, verbatim = false } = {}) {
   return new Promise((resolve) => {
-    const child = spawn(bin, args, { timeout: timeoutMs, windowsVerbatimArguments: verbatim, windowsHide: true });
+    const child = trackChild(spawn(bin, args, { timeout: timeoutMs, windowsVerbatimArguments: verbatim, windowsHide: true }));
     let out = '', err = '';
     child.stdout.on('data', (c) => {
       // The structured result is the last line, after potentially verbose

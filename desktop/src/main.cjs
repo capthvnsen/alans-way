@@ -37,6 +37,7 @@ const setupCheck = require('./setup-check.cjs');
 const { createLog } = require('./main-log.cjs');
 const { armQuitWatchdog } = require('./update-quit.cjs');
 const { createQuitControl } = require('./quit-control.cjs');
+const { trackChild, killTrackedChildren } = require('./child-process-registry.cjs');
 const releaseChannel = require('./release-channel.cjs');
 const { createNativeChat } = require('./native-chat.cjs');
 const { createUnifiedController } = require('./unified-controller.cjs');
@@ -55,6 +56,7 @@ const { createAgentInput, withTimeout, PREFLIGHT_READY, APPROVED, refuseChalleng
 const { isReadOnlyScript } = require('./commit-patterns.cjs');
 const { createHermesHub } = require('./hermes-hub.cjs');
 const { createActivityTracker } = require('./activity.cjs');
+const { createActivityBackoff } = require('./activity-backoff.cjs');
 const { createSitePermissions } = require('./site-permissions.cjs');
 const { screenshotClip } = require('./cdp.cjs');
 const { listReadExpression, cachedSnapshot, settleSnapshot, readEffect, passCloudflare, challengeProbeExpression, checkpointExpression, restoreExpression, followUpInstallExpression, lastReadOf } = require('./browser-page.cjs');
@@ -225,7 +227,7 @@ const avatarStore = createAvatarStore({ root: ROOT, nativeImage, dialog, getWind
 const agentInput = createAgentInput({ command: browserCommand,
   requireActor: (tab, botId, epoch, mutate) => requireActor(tab, botId, epoch, mutate, isOverseer(botId)),
   isVisible: (tab) => tab.host === win && win.isVisible() && !win.isMinimized(),
-  botName: (id) => nameForBot(id) || 'Agent', onBusy: () => broadcast() });
+  botName: (id) => nameForBot(id) || 'Agent', onBusy: () => { activityLoopWake(); broadcast(); } });
 const activity = createActivityTracker();
 const sitePermissions = createSitePermissions({ getPreferences: () => prefs, savePreferences: () => { savePreferences(); broadcast(); },
   canRequest: (wc) => {
@@ -252,6 +254,7 @@ const downloadStore = createDownloadStore({ getPreferences: () => prefs, savePre
     message: `Open ${name}?`, detail: 'This file can run programs on your computer. Only open it if you trust where it came from.' })).response === 1 });
 const recordings = recorder.createRecordingStore(path.join(app.getPath('userData'), 'recordings'));
 let pointerFeed, activityTimer, idleTimer, captchaTimer, onlineTimer;
+let activityLoopWake = () => {};
 
 function readPreferences() {
   const defaults = { bots: [], order: [], hidden: [], selectedBotId: '', accountId: '', remoteUrl: '', hermesWebappUrl: '', chatSurface: '', nativeTransport: '', remotePlatform: 'linux', chatWidth: 490, showBots: true, showBrowser: true, savedTabs: [], avatarLibrary: [], avatarPreferences: {}, locationDefault: 'approximate', sitePermissions: {}, browserExtensions: [], vpsBrowser: {}, agentIdleMinutes: 15, agentLastTabs: {}, canvasTabs: {}, chatSurfaces: {}, nativeSessions: {}, unifiedThread: false, unifiedThreads: {}, handoffs: [], downloads: [], updateSnoozedUntil: 0, releaseChannel: 'stable', vmUpdates: {}, versionCache: {}, desktopTrustedBots: [],
@@ -642,7 +645,7 @@ function sendState() {
     if (remoteView && !remoteView.webContents.isDestroyed()) remoteView.webContents.send('workspace:state', state);
   }
   const signature = JSON.stringify(computeBotWork());
-  if (signature !== lastBotWorkSignature) sendBotWork();
+  if (signature !== lastBotWorkSignature) { activityLoopWake(); sendBotWork(); }
 }
 // Tab titles, loading and activity fire in bursts; at most one send per frame.
 const scheduleState = coalesce(sendState, 16);
@@ -1955,7 +1958,7 @@ async function cloudFinishTelegram(token, username) {
 // remote can never grow memory without bound.
 function localRun(file, args, { timeoutMs = 10000 } = {}) {
   return new Promise((resolve) => {
-    const child = spawn(file, args, { timeout: timeoutMs, windowsHide: true });
+    const child = trackChild(spawn(file, args, { timeout: timeoutMs, windowsHide: true }));
     let out = '', err = '';
     child.stdout.on('data', (chunk) => { out = (out + chunk).slice(-20000); });
     // stderr stays separate: a remote warning must not corrupt parsers that
@@ -1982,7 +1985,7 @@ function sshRun(host, remote, { timeoutMs = 15000 } = {}) {
 function sshWrite(host, remotePath, content, { timeoutMs = 15000 } = {}) {
   if (!isSshTarget(host)) return Promise.resolve({ code: -1, out: '', err: sshTargetRefusal(host, 'the server') });
   return new Promise((resolve) => {
-    const child = spawn('ssh', [...TAILNET_SSH_OPTIONS, '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=accept-new', host, require('./env-write.cjs').command], { timeout: timeoutMs, windowsHide: true });
+    const child = trackChild(spawn('ssh', [...TAILNET_SSH_OPTIONS, '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=accept-new', host, require('./env-write.cjs').command], { timeout: timeoutMs, windowsHide: true }));
     let out = '', err = '';
     child.stdout.on('data', (chunk) => { out = (out + chunk).slice(-20000); });
     child.stderr.on('data', (chunk) => { err = (err + chunk).slice(-20000); });
@@ -2013,8 +2016,8 @@ function testAgentPath() {
   if (!mac) throw new Error(`Enter this ${HOST_LABEL === 'windows' ? 'PC' : 'computer'}’s SSH address as your VPS reaches it.`);
   if (!isSshTarget(mac)) throw new Error(sshTailscaleNameError(mac, 'this computer') || 'The saved SSH address for this computer is invalid. Re-enter it as user@Tailscale-IP.');
   return new Promise((resolve) => {
-    const child = spawn('ssh', [...TAILNET_SSH_OPTIONS, '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=accept-new', host,
-      `ssh ${TAILNET_SSH_OPTIONS.join(' ')} -o BatchMode=yes -o ConnectTimeout=6 -o StrictHostKeyChecking=accept-new ${cloudMigrate.shellQuote(mac)} 'echo AGENT_PATH_OK'`], { timeout: 30000, windowsHide: true });
+    const child = trackChild(spawn('ssh', [...TAILNET_SSH_OPTIONS, '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=accept-new', host,
+      `ssh ${TAILNET_SSH_OPTIONS.join(' ')} -o BatchMode=yes -o ConnectTimeout=6 -o StrictHostKeyChecking=accept-new ${cloudMigrate.shellQuote(mac)} 'echo AGENT_PATH_OK'`], { timeout: 30000, windowsHide: true }));
     let out = '';
     child.stdout.on('data', chunk => { out += chunk; });
     child.stderr.on('data', chunk => { out += chunk; });
@@ -2908,7 +2911,7 @@ function registerIpc() {
         return new Promise((resolve) => {
           // The migrate script runs in a hidden shell; each chunk is relayed to
           // the wizard log so the run is visible without a terminal.
-          const child = spawn('bash', ['-lc', cloudMigrate.migrateCommand(host)], { windowsHide: true });
+          const child = trackChild(spawn('bash', ['-lc', cloudMigrate.migrateCommand(host)], { windowsHide: true }));
           let out = '';
           const feed = (chunk) => {
             out = (out + chunk).slice(-60000);
@@ -2990,7 +2993,7 @@ function registerIpc() {
           try { old.child.kill(); } catch {}
         }
         const generation = ++modelAuthGeneration;
-        const child = spawn('ssh', [...TAILNET_SSH_OPTIONS, '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=accept-new', host, posixCommand(cloudModel.authLoginCommand())], { windowsHide: true });
+        const child = trackChild(spawn('ssh', [...TAILNET_SSH_OPTIONS, '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=accept-new', host, posixCommand(cloudModel.authLoginCommand())], { windowsHide: true }));
         const auth = { child, generation, timeout: null };
         modelAuthChild = auth;
         auth.timeout = setTimeout(() => {
@@ -3142,7 +3145,7 @@ function registerIpc() {
   });
   ipcMain.on('telegram:activity', (event, packet) => {
     if (event.sender !== telegramView?.webContents || event.senderFrame !== event.sender.mainFrame || !event.sender.getURL().startsWith(TELEGRAM)) return;
-    if (activity.ingest(packet)) broadcast();
+    if (activity.ingest(packet)) { activityLoopWake(); broadcast(); }
   });
   // The preload pulls the work map after attaching its listener so a send that
   // raced a reload can never wedge the signature dedup.
@@ -3784,6 +3787,7 @@ function startApi() {
       await settleWithin(loadPendingTab(tab), PENDING_LOAD_WAIT_MS);
       if (req.method === 'GET' && !match[2]) return send(200, describeTab(tab, true));
       tab.lastAgentActivity = Date.now();
+      activityLoopWake();
       // A bounded backlog of pending reads per tab: a bot cannot stack up
       // snapshots or screenshots that would drain after a human takeover.
       if (req.method === 'GET' && (match[2] === 'snapshot' || match[2] === 'screenshot')) {
@@ -3871,7 +3875,7 @@ function startApi() {
             throw takeoverError(error);
           } finally { if (!wc.isDestroyed()) wc.off('did-start-navigation', onMove); }
         }, TAB_ACTION_MS, () => { closed = true; });
-        action.then(() => {}, () => {}).finally(() => { tab.pendingActions--; tab.lastAgentActivity = Date.now(); });
+        action.then(() => {}, () => {}).finally(() => { tab.pendingActions--; tab.lastAgentActivity = Date.now(); activityLoopWake(); });
         tab.queue = tail;
         const result = await action;
         // The bot is acting on the tab again; human_returned has done its job.
@@ -4130,15 +4134,22 @@ function createWindow() {
     send: (point) => { if (win && !win.isDestroyed()) win.webContents.send('workspace:pointer', point); },
   });
   pointerFeed.setVisible(windowVisible());
+  const activityBackoff = createActivityBackoff();
+  activityLoopWake = () => { activityBackoff.wake(); scheduleActivity(); };
   function scheduleActivity() {
     clearTimeout(activityTimer);
     if (isQuitting) return;
     const hasAgentTab = [...tabs.values()].some((t) => t.controller === 'agent') || [...vpsTabs.values()].some((t) => t.controller === 'agent');
-    const delay = !windowVisible() && !activity.hasActive() && !hasAgentTab ? 5000 : 500;
+    const delay = activityBackoff.delay({
+      visible: windowVisible(),
+      active: activity.hasActive(),
+      hasAgentTab,
+      working: JSON.stringify(computeBotWork()) !== '{}',
+    });
     activityTimer = setTimeout(() => {
       const expired = activity.hasActive() ? activity.expire() : false;
       const workChanged = (hasAgentTab || lastBotWorkSignature !== '{}') && JSON.stringify(computeBotWork()) !== lastBotWorkSignature;
-      if (expired || workChanged) broadcast();
+      if (expired || workChanged) { activityBackoff.wake(); broadcast(); }
       scheduleActivity();
     }, delay);
     activityTimer.unref();
@@ -4418,7 +4429,7 @@ else {
     },
     quit: () => app.quit(),
     exit: code => app.exit(code),
-    teardown: () => { isQuitting = true; sshForward.stop(); hostComputer?.close(); try { clearTimeout(modelAuthChild?.timeout); modelAuthChild?.child.kill(); } catch {} pointerFeed?.stop(); clearTimeout(activityTimer); clearInterval(idleTimer); clearInterval(captchaTimer); clearTimeout(onlineTimer); clearTimeout(vpsTimer); clearInterval(vpsMirrorTimer); clearTimeout(vpsMirrorDebounce); prefsSaver.flush(); nativeChat?.flush(); tray?.destroy(); apiServer?.close(); },
+    teardown: () => { isQuitting = true; killTrackedChildren(); sshForward.stop(); hostComputer?.close(); try { clearTimeout(modelAuthChild?.timeout); modelAuthChild?.child.kill(); } catch {} pointerFeed?.stop(); clearTimeout(activityTimer); clearInterval(idleTimer); clearInterval(captchaTimer); clearTimeout(onlineTimer); clearTimeout(vpsTimer); clearInterval(vpsMirrorTimer); clearTimeout(vpsMirrorDebounce); prefsSaver.flush(); nativeChat?.flush(); tray?.destroy(); apiServer?.close(); },
     onSaveError: error => logError('browser-save', error),
     onTeardownError: error => logError('quit-teardown', error),
   });

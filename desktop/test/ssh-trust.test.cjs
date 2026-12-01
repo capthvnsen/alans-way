@@ -16,7 +16,7 @@ test('setup never imports an agent SSH key and probes only a pre-provisioned bro
     TAILNET_SSH_OPTIONS: source.includes('TAILNET_SSH_OPTIONS') ? require('../src/tailnet.cjs').SSH_OPTIONS : [],
     cloudMigrate: require('../src/cloud-migrate.cjs'),
     prefs, brokerTarget, isSshTarget, HOST_LABEL:'mac', seedMacSshHost(){},
-    localRun(){throw Error('No local shell/key write is allowed');},
+    localRun(){throw Error('No local shell/key write is allowed');}, trackChild: child => child,
     sshRun(){throw Error('No remote agent key may be fetched');},
     spawn: (file, args) => {
       sent.push({file,args});const child=new EventEmitter();child.stdout=new EventEmitter();child.stderr=new EventEmitter();
