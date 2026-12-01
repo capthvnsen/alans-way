@@ -18,7 +18,7 @@ async function fetchComputer(base, session, fetchImpl, signal) {
   return data;
 }
 
-async function pollComputer(base, session, { fetchImpl = fetch, intervalMs = 3000, onUpdate, signal, maxFailures = 5 } = {}) {
+async function pollComputer(base, session, { fetchImpl = fetch, intervalMs = 3000, maxIntervalMs = 30000, onUpdate, signal, maxFailures = 5 } = {}) {
   let failures = 0;
   for (;;) {
     if (signal?.aborted) return null;
@@ -29,9 +29,10 @@ async function pollComputer(base, session, { fetchImpl = fetch, intervalMs = 300
       if (data.state === 'ready' || data.state === 'failed') return data;
     } catch (error) {
       if (error?.code === 'aborted' || error?.code === 'unauthorized' || signal?.aborted) throw error;
-      if (++failures >= maxFailures) throw error;
+      failures += 1;
     }
-    await sleep(intervalMs, signal);
+    const delay = failures > maxFailures ? Math.min(intervalMs * 2 ** (failures - maxFailures), maxIntervalMs) : intervalMs;
+    await sleep(delay, signal);
   }
 }
 
