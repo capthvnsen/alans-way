@@ -64,7 +64,7 @@ test('renderer lazy-loads xterm on first terminal data/open and flushes buffered
   // Early output queues chunks and triggers lazy load once.
   onDataCb('b1', 'hello ');
   onDataCb('b1', 'world');
-  onExitCb('b1');
+  onExitCb('b1', { code: 0, signal: null });
   assert.equal(headNodes.filter((n) => n.tag === 'link').length, 1);
   assert.equal(headNodes.filter((n) => n.tag === 'script').length, 1);
 
@@ -87,7 +87,7 @@ test('renderer lazy-loads xterm on first terminal data/open and flushes buffered
   fitScript.onload();
   await new Promise((r) => setImmediate(r));
 
-  assert.deepEqual(written, ['hello ', 'world', '\r\n[Terminal disconnected]\r\n']);
+  assert.deepEqual(written, ['hello ', 'world', '\r\n[Terminal session ended]\r\n']);
   // Subsequent terminal open uses loaded xterm and focuses on deliberate open.
   ctx.state.canvasTab = 'terminal';
   ctx.state.terminals = ['b1'];

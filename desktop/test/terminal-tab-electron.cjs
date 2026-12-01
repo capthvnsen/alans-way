@@ -92,11 +92,11 @@ const until = async (read, why, ms = 15000) => {
   // Exiting the shell ends the session; Start offers a new one.
   await run(`terminalViews.get('1001').term.input('exit\\r')`);
   await until(async () => (await live()) === '1002', 'session ended');
-  assert.equal(await lineFor('1001', '[Terminal disconnected]'), true);
+  assert.equal(await lineFor('1001', '[Terminal session ended]'), true);
   assert.equal(await run(`!document.getElementById('terminal-idle').classList.contains('hidden')`), true);
   assert.equal(await run(`!terminalViews.get('1001').host.classList.contains('hidden')`), true, 'the ended session’s output stays readable');
-  assert.equal(await run(`document.getElementById('terminal-idle-text').textContent`), 'Terminal disconnected.');
-  assert.equal(await run(`document.getElementById('terminal-start').textContent`), 'Reconnect');
+  assert.equal(await run(`document.getElementById('terminal-idle-text').textContent`), 'Terminal session ended.');
+  assert.equal(await run(`document.getElementById('terminal-start').textContent`), 'Start again');
   await run(`document.getElementById('terminal-start').click()`);
   await until(async () => (await state()).terminals.includes('1001'), 'restarted');
   assert.equal(await lineFor('1001', 'canvas-42'), true, 'a restart keeps the old scrollback');

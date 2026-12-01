@@ -2578,7 +2578,10 @@ new ResizeObserver(() => fitTabs()).observe($('tabs'));
 // the tab click, its shortcut or the Start button; restoring the tab or switching bots never starts one.
 // xterm (~485 KB) is loaded lazily on first terminal open or output so cold boot does not parse it.
 const terminalViews = new Map();
+const terminalExitCauses = new Map();
 const terminalPending = new Map();
+const terminalExitClean = cause => !!cause && typeof cause === 'object' && cause.code === 0 && !cause.signal;
+const terminalExitMessage = cause => terminalExitClean(cause) ? 'Terminal session ended' : 'Terminal disconnected';
 let terminalFocus = false, terminalLast = { id: '', shown: false }, xtermLoader = null;
 function loadXterm() {
   if (typeof window.Terminal === 'function' && window.FitAddon?.FitAddon) return Promise.resolve();
@@ -2595,7 +2598,7 @@ function loadXterm() {
         const view = terminalView(id);
         for (const ev of events) {
           if (ev.type === 'data') view.term.write(ev.data);
-          else { view.term.write('\r\n[Terminal disconnected]\r\n'); view.size = ''; }
+          else { view.term.write(`\r\n[${terminalExitMessage(ev.cause)}]\r\n`); view.size = ''; }
         }
       }
       terminalPending.clear();
@@ -2649,28 +2652,32 @@ function renderTerminal() {
   if (focus) { terminalFocus = false; view.term.focus(); }
 }
 function renderTerminalIdle(ended) {
-  const windows = state.platform === 'win32', server = (state.vpsBrowser?.sshHost || '').trim();
-  $('terminal-idle-text').textContent = windows ? 'Terminal is not available on Windows yet.' : state.terminalNote || (ended ? 'Terminal disconnected.' : `Open a shell on ${server ? `the agent server (${server})` : 'this computer'}.`);
-  $('terminal-start').textContent = ended ? 'Reconnect' : 'Start terminal';
+  const windows = state.platform === 'win32', server = (state.vpsBrowser?.sshHost || '').trim(), id = state.selectedBotId || '_';
+  const clean = ended && terminalExitClean(terminalExitCauses.get(id));
+  $('terminal-idle-text').textContent = windows ? 'Terminal is not available on Windows yet.' : state.terminalNote || (ended ? `${terminalExitMessage(terminalExitCauses.get(id))}.` : `Open a shell on ${server ? `the agent server (${server})` : 'this computer'}.`);
+  $('terminal-start').textContent = ended ? (clean ? 'Start again' : 'Reconnect') : 'Start terminal';
   $('terminal-start').hidden = windows;
 }
-$('terminal-start').onclick = () => { terminalFocus = true; loadXterm(); window.terminal.start(state.selectedBotId || '_'); };
+$('terminal-start').onclick = () => { terminalFocus = true; terminalExitCauses.delete(state.selectedBotId || '_'); loadXterm(); window.terminal.start(state.selectedBotId || '_'); };
 window.terminal.onData((id, data) => {
+  terminalExitCauses.delete(id);
   if (typeof window.Terminal === 'function' && window.FitAddon?.FitAddon) { terminalView(id).term.write(data); return; }
   const list = terminalPending.get(id) || []; list.push({ type: 'data', data }); terminalPending.set(id, list); loadXterm();
 });
 window.terminal.onExit((id, cause) => {
   if (cause === 'user') {
     terminalPending.delete(id);
+    terminalExitCauses.delete(id);
     const view = terminalViews.get(id);
     if (view) { view.term.dispose?.(); view.host.remove(); terminalViews.delete(id); }
     return;
   }
+  terminalExitCauses.set(id, cause);
   if (typeof window.Terminal === 'function' && window.FitAddon?.FitAddon) {
-    const view = terminalViews.get(id); if (view) { view.term.write('\r\n[Terminal disconnected]\r\n'); view.size = ''; }
+    const view = terminalViews.get(id); if (view) { view.term.write(`\r\n[${terminalExitMessage(cause)}]\r\n`); view.size = ''; }
     return;
   }
-  const list = terminalPending.get(id); if (list) list.push({ type: 'exit' });
+  const list = terminalPending.get(id); if (list) list.push({ type: 'exit', cause });
 });
 new ResizeObserver(() => { for (const id of terminalViews.keys()) fitTerminal(id); }).observe($('terminal-panel'));
 // A narrow pane scrolls the Canvas strip; keep the selected tab in view.
