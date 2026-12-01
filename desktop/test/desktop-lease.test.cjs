@@ -147,6 +147,40 @@ test('connectors in separate processes share one file lease with the same rules'
 });
 
 
+test('a crashed connector lock is reclaimed only when its owner is dead or old garbage', async t => {
+  const { createFileDesktopLease } = require('../src/computer-helper.cjs');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { spawnSync } = require('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-lock-reclaim-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dead = Number(spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))']).stdout.toString());
+  const leaseAt = (name) => {
+    const file = path.join(dir, name + '.json');
+    return { lease: createFileDesktopLease(file), lock: file + '.lock' };
+  };
+
+  const deadOwner = leaseAt('dead-owner');
+  fs.writeFileSync(deadOwner.lock, JSON.stringify({ pid: dead, at: Date.now() }));
+  assert.equal(deadOwner.lease.take('bot'), null, 'a lock whose recorded owner is dead is reclaimed');
+
+  const liveOwner = leaseAt('live-owner');
+  fs.writeFileSync(liveOwner.lock, JSON.stringify({ pid: process.pid, at: Date.now() }));
+  assert.equal(liveOwner.lease.take('bot').error, 'desktop_busy', 'a live recorded owner is never reclaimed');
+
+  const freshGarbage = leaseAt('fresh-garbage');
+  fs.writeFileSync(freshGarbage.lock, 'stale');
+  assert.equal(freshGarbage.lease.take('bot').error, 'desktop_busy', 'fresh unreadable garbage fails closed');
+
+  const oldGarbage = leaseAt('old-garbage');
+  fs.writeFileSync(oldGarbage.lock, 'stale');
+  const old = new Date(Date.now() - 120000);
+  fs.utimesSync(oldGarbage.lock, old, old);
+  assert.equal(oldGarbage.lease.take('bot'), null, 'old unreadable garbage is reclaimed');
+});
+
+
 for (const sameBot of [false, true]) test(`a simultaneous take in live processes has one winner (same bot: ${sameBot})`, async t => {
   const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
   const { spawn } = require('node:child_process');

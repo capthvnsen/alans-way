@@ -234,13 +234,33 @@ function createFileDesktopLease(file, idleMs = 20000, actingMs = 120000) {
     try { fs.writeFileSync(temp, JSON.stringify(holder), { flag: 'wx', mode: 0o600 }); fs.renameSync(temp, file); }
     finally { fs.rmSync(temp, { force: true }); }
   };
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code !== 'ESRCH'; } };
+  const lockFile = `${file}.lock`;
+  const LOCK_GARBAGE_MS = 60000;
+  const reclaimableLock = () => {
+    let stat;
+    try { stat = fs.statSync(lockFile); } catch { return false; }
+    try {
+      const owner = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
+      if (owner && Number.isInteger(owner.pid) && owner.pid > 0) return !alive(owner.pid);
+    } catch { /* unreadable or garbage: age decides below */ }
+    return Date.now() - stat.mtimeMs > LOCK_GARBAGE_MS;
+  };
   const locked = (operation) => {
     let fd;
-    try { fd = fs.openSync(`${file}.lock`, 'wx', 0o600); return operation(); }
+    try {
+      try { fd = fs.openSync(lockFile, 'wx', 0o600); }
+      catch (error) {
+        if (error.code !== 'EEXIST' || !reclaimableLock()) throw error;
+        try { fs.unlinkSync(lockFile); } catch (removeError) { if (removeError.code !== 'ENOENT') throw removeError; }
+        fd = fs.openSync(lockFile, 'wx', 0o600);
+      }
+      fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, at: Date.now() }));
+      return operation();
+    }
     catch { return busy(); }
-    finally { if (fd !== undefined) { fs.closeSync(fd); fs.unlinkSync(`${file}.lock`); } }
+    finally { if (fd !== undefined) { fs.closeSync(fd); fs.unlinkSync(lockFile); } }
   };
-  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code !== 'ESRCH'; } };
   return {
     take(botId, name) {
       return locked(() => {
@@ -415,7 +435,9 @@ function createComputerService(driver) {
     if (!onlyActivate && seen.windowId(bot, pid) !== undefined && window.windowId !== seen.windowId(bot, pid))
       throw fail('stale_window', 'Take a snapshot of the selected window before acting.');
     const batch = body.action === 'batch';
-    const raw = batch ? (Array.isArray(body.steps) ? body.steps.slice(0, STEP_LIMIT) : []) : [body];
+    const requested = batch && Array.isArray(body.steps) ? body.steps : [];
+    if (batch && requested.length > STEP_LIMIT) throw fail('bad_request', 'A batch can hold at most 25 steps; split it.');
+    const raw = batch ? requested : [body];
     const steps = raw.map(normalizeStep);
     if (steps.some(needsGeneration) && !Number.isInteger(body.generation))
       throw fail('stale_ref', 'Pass the generation from your latest snapshot with every action that uses a ref.');
