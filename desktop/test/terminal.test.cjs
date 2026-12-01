@@ -24,9 +24,9 @@ test('an unusable SHELL falls back to /bin/sh, and sizes are clamped integers', 
   }
 });
 
-test('a bot reached over SSH: ssh -tt with the existing options, the address after --', () => {
+test('a bot reached over SSH: ssh -tt with the existing options, keepalives, the address after --', () => {
   const command = terminalCommand({ platform: 'darwin', sshHost: `agent@${[100, 64, 0, 9].join('.')}`, sshOptions: ['-F', 'none'], cols: 90, rows: 20 });
-  assert.deepEqual(command.args.slice(-13), ['sh', '90', '20', 'ssh', '-tt', '-F', 'none', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=accept-new', '--', `agent@${[100, 64, 0, 9].join('.')}`]);
+  assert.deepEqual(command.args.slice(-17), ['sh', '90', '20', 'ssh', '-tt', '-F', 'none', '-o', 'ConnectTimeout=8', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', '-o', 'StrictHostKeyChecking=accept-new', '--', `agent@${[100, 64, 0, 9].join('.')}`]);
   assert.equal(command.args.includes('/bin/zsh'), false);
 });
 
@@ -83,6 +83,17 @@ test('one session per bot: output, input, resize, and kill when the bot goes', (
   terminals.start('3'); terminals.killAll();
   assert.deepEqual(terminals.ids(), []);
   assert.deepEqual(exited, ['1', '2'], 'quitting is silent');
+});
+
+
+test('process exits and explicit closes report different causes', () => {
+  const children = [], exits = [];
+  const terminals = createTerminals({ spawnProcess: () => { children.push(fakeChild()); return children.at(-1); }, build: () => ({ file: 'x', args: [] }), onData() {}, onExit: (id, cause) => exits.push([id, cause]) });
+  terminals.start('process');
+  children[0].emit('close');
+  terminals.start('closed');
+  terminals.kill('closed');
+  assert.deepEqual(exits, [['process', 'process'], ['closed', 'user']]);
 });
 
 // A real pty: the shell must not run its startup files (and so draw a prompt or banner) before the pane has told us its size.

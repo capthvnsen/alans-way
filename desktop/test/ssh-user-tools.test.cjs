@@ -167,7 +167,9 @@ test('the OAuth SSH spawn also discovers a user-installed Hermes', async (t) => 
   let command;
   const run = vm.runInNewContext(`(async () => { switch ('cloud-model-subscribe') { ${source.slice(start, end)} } })`, {
     prefs: { vpsBrowser: { sshHost: fixtureTailnet } },
-    modelAuthChild: null, cloudModel, posixCommand, trackChild: child => child, isSshTarget: require('../src/core.cjs').isSshTarget, TAILNET_SSH_OPTIONS: require('../src/tailnet.cjs').SSH_OPTIONS,
+    modelAuthChild: null, modelAuthGeneration: 0, modelAuthInvalidatedGeneration: 0, modelAuthInvalidDetail: '',
+    setTimeout: () => ({ unref() {} }), clearTimeout() {}, shell: { openExternal: async () => {} }, win: null,
+    cloudModel, posixCommand, trackChild: child => child, isSshTarget: require('../src/core.cjs').isSshTarget, TAILNET_SSH_OPTIONS: require('../src/tailnet.cjs').SSH_OPTIONS,
     spawn: (bin, args) => {
       assert.equal(bin, 'ssh');
       assert.equal(args.at(-2), fixtureTailnet);
