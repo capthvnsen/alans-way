@@ -4,6 +4,9 @@ const crypto = require('node:crypto');
 
 const LIMIT = 40;
 const AVATAR_SCHEME = 'hw-avatar';
+const AVATAR_FILE_PREFIX = 'avatar-file:';
+const IMAGE_EXTENSIONS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
+const IMAGE_MIMES = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' };
 const { normalizeTint } = require('./avatars.js');
 function normalizeEyes(value) {
   const number = (value, fallback, min, max) => Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
@@ -15,7 +18,28 @@ function normalizeEyes(value) {
     travel: { left: travel('left', 0.02), right: travel('right', 0.02), up: travel('up', 0.012), down: travel('down', 0.016) } };
 }
 
-function createAvatarStore({ root, nativeImage, dialog, getWindow, getPreferences }) {
+function parseImageDataUrl(stored) {
+  const match = /^data:(image\/(?:png|jpeg|webp));base64,(.+)$/.exec(stored || '');
+  if (!match || !IMAGE_EXTENSIONS[match[1]]) return null;
+  return { mime: match[1], data: Buffer.from(match[2], 'base64') };
+}
+
+function writeFileAtomic(file, data) {
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  try {
+    const fd = fs.openSync(tmp, 'w', 0o600);
+    try { fs.writeFileSync(fd, data); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    fs.renameSync(tmp, file);
+    try { const dir = fs.openSync(path.dirname(file), 'r'); try { fs.fsyncSync(dir); } finally { fs.closeSync(dir); } } catch {}
+  } catch (error) {
+    try { fs.rmSync(tmp, { force: true }); } catch {}
+    throw error;
+  }
+}
+
+function createAvatarStore({ root, nativeImage, dialog, getWindow, getPreferences, fileRoot = '' }) {
+  const avatarDir = fileRoot ? path.join(fileRoot, 'avatars') : '';
+  const verifiedFiles = new Set();
   let builtins;
   function library() {
     if (!builtins) {
@@ -40,6 +64,56 @@ function createAvatarStore({ root, nativeImage, dialog, getWindow, getPreference
       return { ...bot, avatar: `${AVATAR_SCHEME}://bot/${bot.id}?v=${known.version}` };
     });
   }
+  function readStoredImage(stored) {
+    const inline = parseImageDataUrl(stored);
+    if (inline) return inline;
+    const match = /^avatar-file:([0-9a-f]{64})\.(png|jpg|webp)$/.exec(stored || '');
+    if (!match || !avatarDir) return null;
+    try { return { mime: IMAGE_MIMES[match[2]], data: fs.readFileSync(path.join(avatarDir, `${match[1]}.${match[2]}`)) }; }
+    catch { return null; }
+  }
+  function storeDataUrl(dataUrl, image = parseImageDataUrl(dataUrl)) {
+    if (!image || !avatarDir) return '';
+    const extension = IMAGE_EXTENSIONS[image.mime];
+    const name = `${crypto.createHash('sha256').update(image.data).digest('hex')}.${extension}`;
+    const file = path.join(avatarDir, name);
+    fs.mkdirSync(avatarDir, { recursive: true, mode: 0o700 });
+    if (!verifiedFiles.has(name)) {
+      let current = null;
+      try { current = fs.readFileSync(file); } catch {}
+      if (!current?.equals(image.data)) writeFileAtomic(file, image.data);
+      if (!fs.readFileSync(file).equals(image.data)) return '';
+      verifiedFiles.add(name);
+    }
+    return `${AVATAR_FILE_PREFIX}${name}`;
+  }
+  function externalizeDataUrl(dataUrl, required = false) {
+    const image = parseImageDataUrl(dataUrl);
+    if (!image) return dataUrl;
+    let stored = '';
+    try { stored = storeDataUrl(dataUrl, image); } catch {}
+    if (stored) return stored;
+    if (required) throw new Error('The avatar image could not be stored. Check that app data is writable.');
+    return dataUrl;
+  }
+  function migrate() {
+    const prefs = getPreferences();
+    if (!prefs || !avatarDir) return false;
+    let changed = false;
+    for (const bot of prefs.bots || []) {
+      const avatar = externalizeDataUrl(bot?.avatar);
+      if (avatar !== bot.avatar) { bot.avatar = avatar; changed = true; }
+    }
+    for (const item of prefs.avatarLibrary || []) {
+      const dataUrl = externalizeDataUrl(item?.dataUrl);
+      if (dataUrl !== item.dataUrl) { item.dataUrl = dataUrl; changed = true; }
+    }
+    return changed;
+  }
+  function prepareBot(bot) {
+    const avatar = externalizeDataUrl(bot?.avatar);
+    return avatar === bot?.avatar ? bot : { ...bot, avatar };
+  }
   function imageFor(href) {
     let url;
     try { url = new URL(href); } catch { return null; }
@@ -48,8 +122,7 @@ function createAvatarStore({ root, nativeImage, dialog, getWindow, getPreference
     const prefs = getPreferences();
     const stored = url.hostname === 'library' ? prefs.avatarLibrary?.find(item => item.id === id)?.dataUrl
       : url.hostname === 'bot' ? prefs.bots?.find(bot => bot.id === id)?.avatar : '';
-    const match = /^data:(image\/(?:png|jpeg|webp));base64,(.+)$/.exec(stored || '');
-    return match ? { mime: match[1], data: Buffer.from(match[2], 'base64') } : null;
+    return readStoredImage(stored);
   }
   function set(value) {
     const prefs = getPreferences(), id = String(value.id);
@@ -74,7 +147,7 @@ function createAvatarStore({ root, nativeImage, dialog, getWindow, getPreference
       const size = image.getSize(), edge = Math.min(size.width, size.height);
       const square = image.crop({ x: Math.floor((size.width - edge) / 2), y: Math.floor((size.height - edge) / 2), width: edge, height: edge });
       const dataUrl = square.resize({ width: Math.min(edge, 384), quality: 'best' }).toDataURL();
-      imported.push({ id: `custom-${crypto.randomUUID()}`, name: path.basename(file, path.extname(file)).slice(0, 70), dataUrl, eyes: normalizeEyes(null) });
+      imported.push({ id: `custom-${crypto.randomUUID()}`, name: path.basename(file, path.extname(file)).slice(0, 70), dataUrl: externalizeDataUrl(dataUrl, true), eyes: normalizeEyes(null) });
     }
     // Account switches while the native picker is open must not write into another account.
     if (accountId !== getPreferences().accountId) throw new Error('Telegram account changed. Import again in the current account.');
@@ -88,6 +161,6 @@ function createAvatarStore({ root, nativeImage, dialog, getWindow, getPreference
       if (config.selectedId === avatarId) delete prefs.avatarPreferences[id];
     }
   }
-  return { library, publicLibrary, publicBots, imageFor, set, importFiles, remove };
+  return { library, publicLibrary, publicBots, imageFor, set, importFiles, remove, migrate, prepareBot };
 }
 module.exports = { createAvatarStore, normalizeEyes, AVATAR_SCHEME };

@@ -22,6 +22,7 @@ function fixture({ result, failure } = {}) {
     return getState();
   })`, {
     prefs, TELEGRAM: 'https://web.telegram.org/a/', telegramStatus: 'connected', sanitizeBots, openUsernameScript,
+    avatarStore: { prepareBot: bot => bot },
     telegramView: { webContents: { getURL: () => 'https://web.telegram.org/a/',
       loadURL: async () => { navigations++; if (failure) throw failure; },
       executeJavaScript: async () => { if (failure) throw failure; return result; }, isDestroyed: () => false } },
