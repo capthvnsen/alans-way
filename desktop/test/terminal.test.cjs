@@ -12,7 +12,7 @@ test('this computer: the user’s shell under script, sized by fixed arguments',
   assert.deepEqual(mac.args.slice(0, 4), ['-c', 'cat | script "$@"', 'sh', '-q']);
   assert.deepEqual(mac.args.slice(-5), ['sh', '100', '30', '/bin/zsh', '-l']);
   const linux = terminalCommand({ platform: 'linux', env: { SHELL: '/bin/zsh' }, cols: 100, rows: 30, exists });
-  assert.equal(linux.args[3], '-qfc');
+  assert.equal(linux.args[3], '-qefc');
   assert.match(linux.args[4], /^'\/bin\/sh' '-c' '[^']+' 'sh' '100' '30' '\/bin\/zsh' '-l'$/);
   assert.equal(linux.args[5], '/dev/null');
 });

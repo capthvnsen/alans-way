@@ -20,7 +20,8 @@ function terminalCommand({ platform = process.platform, env = process.env, sshHo
   if (sshHost && !isSshTarget(sshHost)) return { unavailable: sshTailscaleNameError(sshHost, 'the server') || 'The saved SSH address is not valid. Re-enter it as user@Tailscale-IP.' };
   const program = sshHost ? ['ssh', '-tt', ...sshOptions, '-o', 'ConnectTimeout=8', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', '-o', 'StrictHostKeyChecking=accept-new', '--', sshHost] : [userShell(env, exists), '-l'];
   const inner = ['/bin/sh', '-c', 'stty cols "$1" rows "$2"; tty >&3; read -r _ <&3; shift 2; "$@"; s=$?; echo done >&3; exit "$s"', 'sh', String(size(cols, 80, 500)), String(size(rows, 24, 200)), ...program];
-  const script = platform === 'darwin' ? ['-q', '/dev/null', ...inner] : ['-qfc', inner.map(quote).join(' '), '/dev/null'];
+  // -e on util-linux makes script return the program's exit status; without it a dropped ssh (255) looks like a clean exit.
+  const script = platform === 'darwin' ? ['-q', '/dev/null', ...inner] : ['-qefc', inner.map(quote).join(' '), '/dev/null'];
   return { file: '/bin/sh', args: ['-c', 'cat | script "$@"', 'sh', ...script] };
 }
 
