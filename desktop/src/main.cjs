@@ -17,7 +17,7 @@ const { pathToFileURL, fileURLToPath } = require('node:url');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const { spawn, execFileSync } = require('node:child_process');
-const { readCapped, normalizeUrl, agentPageUrl, agentHostBarrier, faviconTarget, faviconQueue, redactTabForBot, continuedOnVm, cdpMethodError, parseRemoteUrl, isSshTarget, normalizeHost, requireActor: requireActorCore, requireAgentRead, requireAgentClaim, takeoverDelay, reviewedHandoff, isAuthorized, sanitizeBots, errorMessage, TAB_UNRESPONSIVE_MESSAGE, requireResponsiveTab, followVmRemoteUrl, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, cdpChallengeSafe } = require('./core.cjs');
+const { pageReadFailure, readCapped, normalizeUrl, agentPageUrl, agentHostBarrier, faviconTarget, faviconQueue, redactTabForBot, continuedOnVm, cdpMethodError, parseRemoteUrl, isSshTarget, normalizeHost, requireActor: requireActorCore, requireAgentRead, requireAgentClaim, takeoverDelay, reviewedHandoff, isAuthorized, sanitizeBots, errorMessage, TAB_UNRESPONSIVE_MESSAGE, requireResponsiveTab, followVmRemoteUrl, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, cdpChallengeSafe } = require('./core.cjs');
 const { createAvatarStore, AVATAR_SCHEME } = require('./avatar-store.cjs');
 const { sameOriginWindow, queueWithDeadline, resolveChatSurface, usableSurfaces, surfaceForBot, inboxRow, canvasStripTabs, keepBots, writePrivateJson, normalizePreferences, coalesce, createSaver, createRetry, hostAllowed, fileUrlMatches, linuxTrayUsable, pollTier, watchChange, tailscaleSshHost, tailscaleSshHostAsync, createPointerFeed } = require('./shell-support.cjs');
 const { buildAgentPrompt } = require('./agent-prompt.cjs');
@@ -1607,10 +1607,16 @@ function trustSender(event) {
     if (!expected || event.senderFrame !== event.sender.mainFrame || !fileUrlMatches(event.sender.getURL(), expected)) throw new Error('untrusted');
   } catch { throw new Error('Untrusted workspace request.'); }
 }
+let telegramOpenTurn = Promise.resolve();
 async function openBot(id) {
   if (!prefs.bots.some((bot) => bot.id === id)) throw new Error('Select a verified Telegram bot.');
   selectAgent(id);
   savePreferences(); broadcast();
+  const turn = telegramOpenTurn.then(() => openTelegramBot(id));
+  telegramOpenTurn = turn.catch(() => {});
+  return turn;
+}
+async function openTelegramBot(id) {
   const selected = await boundedJs(telegramView.webContents, `(() => {
     const link = [...document.querySelectorAll('#LeftColumn a[href]')].find(el => el.hash?.slice(1).split('_')[0] === '${id}');
     if (link) {
@@ -3357,7 +3363,8 @@ async function performStep(tab, body, botId, depth, isAborted) {
   }
   if (body.action === 'batch') {
     if (depth > 0) throw Object.assign(new Error('Batches cannot nest.'), { status: 400 });
-    const steps = Array.isArray(body.steps) ? body.steps.slice(0, 25) : [];
+    const steps = Array.isArray(body.steps) ? body.steps : [];
+    if (steps.length > 25) throw Object.assign(new Error('A batch can hold at most 25 steps; split it.'), { status: 400 });
     if (!steps.length) throw Object.assign(new Error('batch needs a non-empty steps array (max 25).'), { status: 400 });
     try { batchFlow.validateBatch(steps); } catch (error) { throw Object.assign(error, { status: 400 }); }
     // Takeover validates just the first step, with the batch's approval mark.
@@ -3399,10 +3406,13 @@ async function performStep(tab, body, botId, depth, isAborted) {
     // A read step is the model's own baseline, so it must not plant the doc
     // marker: on a fresh document the missing marker is what lets the final
     // effect report the navigation it observed.
-    const data = await cachedSnapshot(code => { requireActor(tab, botId, body.epoch, true, overseer); return readJs(wc, code, 12000); }, { maxChars, maxElements: 0, elementMs: 5, mark: false, ...vaultLock.readOptions(tab) }).catch(() => null);
+    let data;
+    try { data = await cachedSnapshot(code => { requireActor(tab, botId, body.epoch, true, overseer); return readJs(wc, code, 12000); }, { maxChars, maxElements: 0, elementMs: 5, mark: false, ...vaultLock.readOptions(tab) }); }
+    catch (error) { if (error?.status === 409) throw error; throw pageReadFailure(); }
     requireActor(tab, botId, body.epoch, true, overseer);
-    if (data) { tab.lastRead = data.sameDoc === false ? null : lastReadOf(data); tab.docMarked = tab.docMarked || data.sameDoc === true; }
-    return finish({ text: (data && typeof data.text === 'string' ? data.text : ''), dispatched: true });
+    if (!data || typeof data.text !== 'string') throw pageReadFailure();
+    tab.lastRead = data.sameDoc === false ? null : lastReadOf(data); tab.docMarked = tab.docMarked || data.sameDoc === true;
+    return finish({ text: data.text, dispatched: true });
   }
   if (body.action === 'eval') {
     const code = String(body.code || '');
@@ -3578,10 +3588,12 @@ async function performStep(tab, body, botId, depth, isAborted) {
     await agentInput.clear(tab);
     requireActor(tab, botId, body.epoch, true, overseer);
     const history = wc.navigationHistory;
-    const go = body.action === 'back' ? history.canGoBack() && (() => history.goBack())
-      : body.action === 'forward' ? history.canGoForward() && (() => history.goForward())
+    if (body.action === 'back' && !history.canGoBack()) throw Object.assign(new Error("Cannot go back: no earlier page in this tab's history."), { status: 400 });
+    if (body.action === 'forward' && !history.canGoForward()) throw Object.assign(new Error("Cannot go forward: no later page in this tab's history."), { status: 400 });
+    const go = body.action === 'back' ? () => history.goBack()
+      : body.action === 'forward' ? () => history.goForward()
       : () => reloadBrowserPage(tab);
-    if (go) didNavigate = await settleNavigation(wc, go);
+    didNavigate = await settleNavigation(wc, go);
     // History entries predate the address check, so a back/forward/reload can
     // land on one. will-navigate covers the cases Electron emits it for.
     if (tab.controller === 'agent') {
