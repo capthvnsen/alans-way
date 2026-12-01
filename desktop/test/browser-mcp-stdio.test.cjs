@@ -49,6 +49,16 @@ test('tools/list answers without touching the app and every tool has a schema', 
   assert.deepEqual(app.log, []);
 });
 
+test('tool descriptions state batch truncation, host mapping, and shared tabs honestly', { timeout: 15000 }, async (t) => {
+  const { connector } = await rig(t);
+  const { result } = await connector.request('tools/list', {});
+  const tool = (name) => result.tools.find((entry) => entry.name === name);
+  assert.match(tool('cua_alans_way_action').description, /Results\[\] stop at first failure, no placeholders; the reply holds effect and fresh refs; do not snapshot afterwards\./);
+  assert.doesNotMatch(tool('cua_alans_way_action').description, /results\[\] per step/);
+  assert.equal(tool('cua_alans_way_tabs').description, 'List this bot’s owned or shared Chromium tabs, with host and control epochs. Mac and VPS logins are separate; bots on a host share sign-ins.');
+  assert.equal(tool('workspace_computer_action').inputSchema.properties.expect_host.description, 'Use "computer" for mac/windows/linux observation hosts or "vm" for vps. A mismatch means desktop tools moved: call workspace_computer_apps and snapshot there before input; old pids and refs mean nothing on the new host.');
+});
+
 test('an unknown tool is a tool error that names the tool, and nothing is sent', { timeout: 15000 }, async (t) => {
   const { app, connector } = await rig(t);
   const result = await connector.call('cua_alans_way_nope');

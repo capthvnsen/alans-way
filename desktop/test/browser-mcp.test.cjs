@@ -1043,7 +1043,7 @@ test('desktop input tools advertise optional expect_host and accept calls carryi
     const schema = tools.find(tool => tool.name === name).inputSchema;
     const { description, ...expectHost } = schema.properties.expect_host;
     assert.deepEqual(expectHost, { type: 'string', enum: ['computer', 'vm'] });
-    assert.match(description, /^Send the host reported by the observation you acted on\. A host mismatch refusal .*fresh snapshot/);
+    assert.equal(description, 'Use "computer" for mac/windows/linux observation hosts or "vm" for vps. A mismatch means desktop tools moved: call workspace_computer_apps and snapshot there before input; old pids and refs mean nothing on the new host.');
     assert.ok(!schema.required.includes('expect_host'));
     const reply = await client.callTool({ name, arguments: { ...args, expect_host: 'computer' } });
     assert.equal(reply.isError, undefined, JSON.stringify(reply));
