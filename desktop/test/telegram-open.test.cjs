@@ -5,6 +5,7 @@ const vm = require('node:vm');
 const path = require('node:path');
 const { sanitizeBots } = require('../src/core.cjs');
 const { openUsernameScript, createTelegramOpenQueue } = require('../src/telegram-open.cjs');
+const { ipcErrorMessage } = require('../src/ipc-error.js');
 
 // Exercise the shipped command, including its old hash path, without loading
 // the app, a real Telegram session, or any preferences.
@@ -76,7 +77,7 @@ function modalFixture(command) {
       append: () => {}, setAttribute: (key, value) => { el[key] = value; }, focus: () => {} };
     nodes.push(el); return el;
   };
-  const show = vm.runInNewContext(`(${modal})`, { element, openModal: () => {}, closeModal: () => closes++, $: () => ({ append: () => {} }), api: { command } });
+  const show = vm.runInNewContext(`(${modal})`, { element, ipcErrorMessage, openModal: () => {}, closeModal: () => closes++, $: () => ({ append: () => {} }), api: { command } });
   show();
   return { nodes, form: nodes.find(n => n.tag === 'form'), error: nodes.find(n => n.role === 'alert'),
     button: nodes.find(n => n.tag === 'button'), input: nodes.find(n => n.tag === 'input'), closes: () => closes };

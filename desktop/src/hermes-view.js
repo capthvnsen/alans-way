@@ -27,6 +27,7 @@
 // dropped on an explicit target change or view dispose. It is display-only:
 // no send/answer path ever consults it, and reconnect alone never resends.
 (() => {
+  const ipcErrorMessage = typeof module !== 'undefined' && module.exports ? require('./ipc-error.js').ipcErrorMessage : window.ipcErrorMessage;
   const $ = (root, sel) => root.querySelector(sel);
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -48,9 +49,8 @@
   // Electron invoke serializes exceptions into a message with IPC/class
   // wrappers. Both the pane and conversation surface show the useful cause.
   function commandErrorMessage(error) {
-    let message = String(error?.message || error);
-    message = message.replace(/^Error invoking remote method ['"]hermes:command['"]:\s*/, '')
-      .replace(/^(?:RemoteError|HubError|ConversationError|WireError|Error):\s*/, '');
+    let message = ipcErrorMessage(error);
+    message = message.replace(/^(?:RemoteError|HubError|ConversationError|WireError|Error):\s*/, '');
     if (/^POST \/auth\/password-login: Invalid credentials\.?$/i.test(message)) return 'Wrong username or password.';
     return message;
   }

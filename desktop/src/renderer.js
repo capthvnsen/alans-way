@@ -7,7 +7,7 @@ let state, lastRecording = null, resumeToasts = new Set(), stoppedRecordingAt = 
 const $ = (id) => document.getElementById(id);
 function element(tag, className, text) { const el = document.createElement(tag); if (className) el.className = className; if (text !== undefined) el.textContent = text; return el; }
 function toast(message) { $('toast').textContent = message; $('toast').classList.remove('hidden'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.add('hidden'), 5000); }
-async function command(name, value = {}) { try { return await api.command(name, value); } catch (error) { toast(error.message); } }
+async function command(name, value = {}) { try { return await api.command(name, value); } catch (error) { toast(ipcErrorMessage(error)); } }
 const remoteName = () => (state?.remotePlatform === 'mac' ? 'Mac VM' : 'VPS');
 const hostName = (host) => (host === 'vps' || host === 'remote' ? remoteName() : ({ mac: 'Mac', windows: 'PC', linux: 'local computer' })[host] || 'this computer');
 const thisComputer = () => hostName(state?.hostLabel || 'mac');
@@ -882,7 +882,7 @@ function renderCloudOnboarding(card, actions, cloud) {
     const check = async (extra = {}) => {
       const request = ++attempt;
       status.textContent = 'Checking…';
-      const result = await api.command('cloud-connect', extra).catch(error => ({ host: extra.host, detail: String(error?.message || error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') }));
+      const result = await api.command('cloud-connect', extra).catch(error => ({ host: extra.host, detail: ipcErrorMessage(error) }));
       if (request !== attempt || !status.isConnected) return;
       if (cloud.diy && result?.host !== input.value.trim()) { status.textContent = ''; return; }
       status.textContent = result?.detail || '';
@@ -1563,7 +1563,7 @@ async function runSettingsAction(button, status, task, busy = 'Saving…', succe
     status.textContent = success; return { ok: true, result };
   } catch (error) {
     if (!current()) return { ok: false, stale: true };
-    status.classList.add('error'); status.textContent = String(error?.message || error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
+    status.classList.add('error'); status.textContent = ipcErrorMessage(error);
     return { ok: false };
   } finally {
     pendingSettingsActions.delete(status);
@@ -2116,7 +2116,7 @@ function showAddBot() {
       const result = await api.command('open-username', { username: input.value.trim() });
       if (result?.ok !== true) throw new Error('Telegram did not open the bot. Try again.');
       if (form.isConnected) closeModal();
-    } catch (failure) { error.textContent = failure.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''); }
+    } catch (failure) { error.textContent = ipcErrorMessage(failure); }
     finally { submit.disabled = false; input.disabled = false; submit.textContent = 'Open bot'; }
   };
   $('modal-body').append(form); input.focus();
@@ -2323,9 +2323,9 @@ $('update-all-go').onclick = () => {
     // holds the lock or when nothing is behind; that goes back to the plan.
     api.command('update-all').then((reply) => {
       if (reply?.refused) { updateAllView = 'plan'; toast(reply.refused); }
-    }).catch((error) => { updateAllError = error?.message || String(error); })
+    }).catch((error) => { updateAllError = ipcErrorMessage(error); })
       .then(() => api.getState()).then(render)
-      .catch((error) => { state.updateAll = { busy: false, steps: [] }; updateAllError ||= error?.message || String(error); renderUpdateAll(); });
+      .catch((error) => { state.updateAll = { busy: false, steps: [] }; updateAllError ||= ipcErrorMessage(error); renderUpdateAll(); });
   }
   else command('update-all-restart');
 };
@@ -2373,7 +2373,7 @@ function renderWebappHelp() {
       if (open.disabled) return;
       open.disabled = true; problem.textContent = '';
       try { await api.command('webapp-link', { url: link.value }); webappLinkDraft = ''; link.value = ''; }
-      catch (error) { problem.textContent = String(error?.message || error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''); }
+      catch (error) { problem.textContent = ipcErrorMessage(error); }
       finally { open.disabled = false; }
     };
     open.onclick = send; link.onkeydown = (event) => { if (event.key === 'Enter') send(); };
@@ -2549,16 +2549,16 @@ function mountUnified(botId) {
   unifiedViewBot = botId;
   if (!window.UnifiedChat || !window.unifiedChat || !window.markdownit) return;
   unifiedView = window.UnifiedChat.create({ root: $('unified-pane'), md: window.markdownit({ html: false, linkify: true }),
-    onSend: ({ lane, text }) => window.unifiedChat.command('send', { lane, text }).catch((error) => { toast(error.message); throw error; }),
-    onSendVia: (lane) => window.unifiedChat.command('sendVia', { lane }).catch((error) => toast(error.message)),
-    onRetry: (key) => window.unifiedChat.command('retry', { key }).catch((error) => toast(error.message)),
-    onDelete: (key) => window.unifiedChat.command('delete', { key }).catch((error) => toast(error.message)),
-    onCancel: (key) => window.unifiedChat.command('cancel', { key }).catch((error) => toast(error.message)),
-    onStop: () => window.unifiedChat.command('stop', {}).catch((error) => toast(error.message)),
+    onSend: ({ lane, text }) => window.unifiedChat.command('send', { lane, text }).catch((error) => { toast(ipcErrorMessage(error)); throw error; }),
+    onSendVia: (lane) => window.unifiedChat.command('sendVia', { lane }).catch((error) => toast(ipcErrorMessage(error))),
+    onRetry: (key) => window.unifiedChat.command('retry', { key }).catch((error) => toast(ipcErrorMessage(error))),
+    onDelete: (key) => window.unifiedChat.command('delete', { key }).catch((error) => toast(ipcErrorMessage(error))),
+    onCancel: (key) => window.unifiedChat.command('cancel', { key }).catch((error) => toast(ipcErrorMessage(error))),
+    onStop: () => window.unifiedChat.command('stop', {}).catch((error) => toast(ipcErrorMessage(error))),
     onCopy: (text) => window.unifiedChat.command('copy', { text }).catch(() => {}),
-    onOpenLink: (url) => window.unifiedChat.command('open-link', { url }).catch((error) => toast(error.message)),
+    onOpenLink: (url) => window.unifiedChat.command('open-link', { url }).catch((error) => toast(ipcErrorMessage(error))),
     onOpenHermesDesktop: () => command('show-webapp'),
-    onChooseTelegram: (sessionId) => window.unifiedChat.command('telegramBinding', { sessionId }).catch((error) => { toast(error.message); throw error; }),
+    onChooseTelegram: (sessionId) => window.unifiedChat.command('telegramBinding', { sessionId }).catch((error) => { toast(ipcErrorMessage(error)); throw error; }),
   });
   if (unifiedState?.botId === botId) unifiedView.setState(unifiedState);
 }
@@ -2685,4 +2685,4 @@ function showSelectedCanvasTab() { $('canvas-tabs').querySelector('[aria-selecte
 new ResizeObserver(showSelectedCanvasTab).observe($('canvas-tabs'));
 new ResizeObserver(() => { if (state) fitTabs(); }).observe(document.querySelector('.tab-bar'));
 window.addEventListener('resize', scheduleLayout);
-api.getState().then((next) => { render(next); api.bootMark?.('ui-interactive'); }).catch((error) => toast(error.message));
+api.getState().then((next) => { render(next); api.bootMark?.('ui-interactive'); }).catch((error) => toast(ipcErrorMessage(error)));
