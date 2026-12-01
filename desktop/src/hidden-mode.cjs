@@ -34,8 +34,10 @@ const windowOptions = options => hidden ? { ...options, show: false, paintWhenIn
 
 // The one place the product creates a BrowserWindow. A hidden window still answers "am I on screen?" as a shown one would,
 // because product code and tests branch on it; that bookkeeping never shows or focuses anything natively.
+// Resolve the constructor late: a harness that interposes its own electron module after the preload still owns the windows
+// made through this seam, while the preload retains the real object it needs for the native guards above.
 function newWindow(options) {
-  const win = new electron.BrowserWindow(windowOptions(options));
+  const win = new (require('electron').BrowserWindow)(windowOptions(options));
   if (hidden && options.show !== false) Object.assign(stateOf(win), { visible: true, focused: options.focusable !== false });
   return win;
 }
