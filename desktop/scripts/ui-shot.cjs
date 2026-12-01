@@ -112,7 +112,10 @@ if (!process.versions.electron) {
     const wanted = name => !only || only === name;
 
     // The wizard is rendered by the real renderer, but driven locally here so entering its DIY card
-    // cannot leave a half-configured server in the throwaway profile's later states.
+    // cannot leave a half-configured server in the throwaway profile's later states. Boot-time state
+    // broadcasts can ask the renderer to hide it again while a shot settles; the temporary rule keeps
+    // the fixture visible without changing the wizard's own markup.
+    const onboardingLock = await shell.insertCSS('#onboarding.hidden{display:flex!important}');
     const showOnboarding = async cloud => {
       await run(`renderOnboarding(false); render({ ...state, onboarding: true, activeTabId: '', canvasTab: 'browser', telegramStatus: 'offline', inApplications: true, cloud: ${JSON.stringify(cloud)} })`);
       await until(() => run(`!document.getElementById('onboarding').classList.contains('hidden')`), 'onboarding visible');
@@ -134,6 +137,7 @@ if (!process.versions.electron) {
       }
     }
     if (wanted('onboarding') || wanted('connect-server') || wanted('connect-error')) await run('renderOnboarding(false)');
+    await shell.removeInsertedCSS(onboardingLock);
 
     await run(`workspace.command('settings', { nativeChatUrl: ${JSON.stringify(process.env.NATIVE_CHAT_URL)}, nativeChatKey: ${JSON.stringify(KEY)} })`);
     await until(async () => (await run('nativeChat.getState()')).configured, 'native chat configured');
