@@ -2544,11 +2544,12 @@ function mountUnified(botId) {
   unifiedViewBot = botId;
   if (!window.UnifiedChat || !window.unifiedChat || !window.markdownit) return;
   unifiedView = window.UnifiedChat.create({ root: $('unified-pane'), md: window.markdownit({ html: false, linkify: true }),
-    onSend: ({ lane, text }) => window.unifiedChat.command('send', { lane, text }).catch((error) => toast(error.message)),
+    onSend: ({ lane, text }) => window.unifiedChat.command('send', { lane, text }).catch((error) => { toast(error.message); throw error; }),
     onSendVia: (lane) => window.unifiedChat.command('sendVia', { lane }).catch((error) => toast(error.message)),
     onRetry: (key) => window.unifiedChat.command('retry', { key }).catch((error) => toast(error.message)),
     onDelete: (key) => window.unifiedChat.command('delete', { key }).catch((error) => toast(error.message)),
     onCancel: (key) => window.unifiedChat.command('cancel', { key }).catch((error) => toast(error.message)),
+    onStop: () => window.unifiedChat.command('stop', {}).catch((error) => toast(error.message)),
     onCopy: (text) => window.unifiedChat.command('copy', { text }).catch(() => {}),
     onOpenLink: (url) => window.unifiedChat.command('open-link', { url }).catch((error) => toast(error.message)),
     onOpenHermesDesktop: () => command('show-webapp'),

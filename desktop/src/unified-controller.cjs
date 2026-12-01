@@ -9,7 +9,9 @@ const BOT_CHAT = 'Bot Chat';
 const SESSION_ID = /^[\w.-]{1,128}$/;
 const BOT_ID = /^[\w-]{1,100}$/;
 const TELEGRAM_REASON = 'Sending via Telegram comes later.';
+const ACTIVE_RUN_REASON = 'Wait for the reply, or stop it, before sending again.';
 const NATIVE_REASON = 'Native chat is not part of this thread yet.';
+const CANDIDATE_REFRESH_MS = 30000;
 const str = (value, max = 200) => typeof value === 'string' ? value.slice(0, max) : '';
 const validSession = (value) => SESSION_ID.test(String(value || ''));
 const publicCandidate = (candidate) => ({
@@ -42,6 +44,7 @@ function createUnifiedController({
   notify = () => {},
   intervalMs = 10000,
   pageSize = 200,
+  now = Date.now,
   timers = { setInterval: (...args) => setInterval(...args), clearInterval: (timer) => clearInterval(timer) },
 } = {}) {
   if (!nativeChat) throw new Error('A native chat controller is required.');
@@ -90,16 +93,16 @@ function createUnifiedController({
     const telegramMessages = (storeState?.messages || []).filter((message) => message.lane === 'telegram');
     const messages = mergeThread({ telegram: telegramMessages, 'hermes-desktop': hermesMessages });
     const hermes = nativeHealth(nativeState, entry);
-    const hermesSendable = !!entry.botChatId && nativeChat.configured && hermes.health !== 'unavailable';
+    const running = entry.botChatId && nativeState.activeId === entry.botChatId ? nativeState.run : null;
+    const hermesSendable = !!entry.botChatId && nativeChat.configured && hermes.health !== 'unavailable' && !running;
     const telegramHealth = storeState?.lanes?.telegram?.health || (entry.telegramSessionId ? 'syncing' : 'unavailable');
     const lanes = {
       telegram: { health: telegramHealth, sendable: false, reason: TELEGRAM_REASON },
-      'hermes-desktop': { health: hermes.health, sendable: hermesSendable, ...(hermes.reason ? { reason: hermes.reason } : {}) },
+      'hermes-desktop': { health: hermes.health, sendable: hermesSendable, ...(running ? { reason: ACTIVE_RUN_REASON } : hermes.reason ? { reason: hermes.reason } : {}) },
       native: { health: 'unavailable', sendable: false, reason: NATIVE_REASON },
     };
     const sendable = { 'hermes-desktop': hermesSendable };
     const sendVia = entry.sendVia && lanes[entry.sendVia]?.sendable ? entry.sendVia : defaultSendLane(messages, sendable);
-    const running = entry.botChatId && nativeState.activeId === entry.botChatId ? nativeState.run : null;
     return {
       botId: entry.botId,
       botName: entry.botName,
@@ -118,9 +121,43 @@ function createUnifiedController({
     notify(project());
   }
 
+  function openEntryBotChat(entry) {
+    if (!entry?.botChatId || nativeChat.getState().activeId === entry.botChatId) return;
+    try { Promise.resolve(nativeChat.command('open', { sessionId: entry.botChatId })).catch(() => {}); } catch {}
+  }
+
+  function refreshTelegramCandidates(entry, token) {
+    if (!entry || entry.telegramSessionId || entry.bindingBusy || entry.candidateScanning) return;
+    const at = now();
+    if (at - (entry.candidateScanAt || 0) < CANDIDATE_REFRESH_MS) return;
+    entry.candidateScanAt = at;
+    entry.candidateScanning = true;
+    (async () => {
+      let read;
+      try { read = await readTelegramCandidates(entry); } catch { return; }
+      if (!current || token !== generation || current.botId !== entry.botId || entry.bindingBusy) return;
+      if (!read.client) return;
+      entry.telegramCandidates = read.candidates;
+      if (!entry.telegramSessionId && read.candidates.length === 1) {
+        entry.telegramSessionId = read.candidates[0].id;
+        try { saveTelegramBinding(entry.botId, entry.telegramSessionId); } catch {}
+        entry.store = storeFactory({ client: read.client, bindings: { telegramSessionId: entry.telegramSessionId }, pageSize });
+      }
+      push();
+      if (entry.telegramSessionId && entry.store) {
+        await entry.store.refresh();
+        if (current === entry && token === generation) push();
+      }
+    })().finally(() => { entry.candidateScanning = false; });
+  }
+
   function refreshVisible({ includeNative = false } = {}) {
     if (!paneVisible() || !current) return;
-    if (includeNative) nativeChat.activate?.();
+    openEntryBotChat(current);
+    if (includeNative) {
+      nativeChat.activate?.();
+      refreshTelegramCandidates(current, generation);
+    }
     const store = current.store;
     if (!store) { push(); return; }
     store.refresh().then(push, push);
@@ -135,6 +172,7 @@ function createUnifiedController({
       const client = clientFor();
       let candidates = null;
       if (client) {
+        entry.candidateScanAt = now();
         try { candidates = await storeFactory({ client, bindings: {}, pageSize }).candidates(); } catch { candidates = null; }
       }
       if (!current || token !== generation || current.botId !== entry.botId) return;
@@ -267,6 +305,7 @@ function createUnifiedController({
       case 'retry': return keyCommand('retry', value.key);
       case 'delete': return keyCommand('cancel', value.key);
       case 'cancel': return keyCommand('cancel', value.key);
+      case 'stop': return nativeChat.command('stop', { sessionId: current.botChatId });
       case 'copy': return nativeChat.command('copy', { text: value.text });
       case 'open-link': return nativeChat.command('open-link', { url: value.url });
       default: throw new Error('Unknown unified chat command.');
