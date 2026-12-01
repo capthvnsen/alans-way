@@ -1918,7 +1918,11 @@ async function cloudWriteEnv(host, key, value, tokenedProfiles) {
     if (setup.code !== 0) return { ok: false, detail: 'The bot token was saved, but workspace browser setup failed. Check the computer setup and try again.' };
   }
   const status = await sshRun(host, 'supervisorctl status 2>/dev/null');
-  await sshRun(host, cloudModel.gatewayRestartCommand(status.out), { timeoutMs: 30000 });
+  const restart = await sshRun(host, cloudModel.gatewayRestartCommand(status.out), { timeoutMs: 30000 });
+  if (restart.code !== 0) {
+    const saved = key === 'TELEGRAM_BOT_TOKEN' ? 'The bot token was saved' : 'The key was saved';
+    return { ok: false, detail: `${saved}, but the agent could not be restarted. Restart Hermes on the server, or run setup again.` };
+  }
   return { ok: true, profile };
 }
 // Minted or pasted, a good bot token finishes the wizard the same way: write
@@ -2980,7 +2984,8 @@ function registerIpc() {
         const status = await sshRun(host, 'hermes auth status anthropic 2>/dev/null');
         if (!cloudModel.authLoggedIn(status.out)) return { done: false, detail: 'Still waiting for the sign-in to finish.' };
         const supervisor = await sshRun(host, 'supervisorctl status 2>/dev/null');
-        await sshRun(host, cloudModel.gatewayRestartCommand(supervisor.out), { timeoutMs: 30000 });
+        const restart = await sshRun(host, cloudModel.gatewayRestartCommand(supervisor.out), { timeoutMs: 30000 });
+        if (restart.code !== 0) return { done: false, detail: 'The sign-in was saved, but the agent could not be restarted. Restart Hermes on the server, or run setup again.' };
         prefs.cloud = { ...(prefs.cloud || {}), model: 'subscription' };
         const next = nextCloudStep(prefs, 'model');
         if (next === 'done') { prefs.cloud.step = 'done'; prefs.onboarded = true; } else setCloudStep(prefs, next);

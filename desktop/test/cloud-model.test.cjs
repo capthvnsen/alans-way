@@ -98,3 +98,32 @@ test('only successful, explicit model identifiers are persisted or displayed', (
   assert.equal(parseExistingModel({ code: 1, out: 'openrouter\nopenai/gpt-4.1' }), null);
   assert.deepEqual(parseExistingModel({ code: 0, out: 'openrouter\r\nopenai/gpt-4.1\r\n' }), { provider: 'openrouter', model: 'openai/gpt-4.1' });
 });
+
+// Run the shipped env-write/restart transition with fixture SSH and no server.
+test('a failed gateway restart after an API key write is an error, not success', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const vm = require('node:vm');
+  const main = fs.readFileSync(path.join(__dirname, '../src/main.cjs'), 'utf8');
+  const source = main.slice(main.indexOf('async function cloudWriteEnv('), main.indexOf('// Minted or pasted'));
+  const calls = [];
+  const context = vm.createContext({
+    profileInventoryCommand: require('../src/env-write.cjs').profileInventoryCommand,
+    cloudModel: require('../src/cloud-model.cjs'),
+    cloudTelegram: require('../src/cloud-telegram.cjs'),
+    sshWrite: async () => ({ code: 0, out: '' }),
+    sshRun: async (host, command, options) => {
+      calls.push({ host, command, options });
+      if (command === require('../src/env-write.cjs').profileInventoryCommand) return { code: 0, out: 'personal\n' };
+      if (command === 'supervisorctl status 2>/dev/null') return { code: 0, out: 'hermes-gateway RUNNING pid 123\n' };
+      return { code: 1, out: '', err: 'supervisorctl: no such program' };
+    },
+  });
+  vm.runInContext(source, context);
+  const result = await context.cloudWriteEnv('user@100.64.0.9', 'ANTHROPIC_API_KEY', 'sk-ant-fixture');
+  assert.equal(result.ok, false);
+  assert.match(result.detail, /key was saved.*agent could not be restarted/i);
+  assert.match(result.detail, /Restart Hermes on the server, or run setup again/);
+  assert.equal(calls.filter(({ command }) => String(command).startsWith('supervisorctl signal USR1')).length, 1);
+});
+
