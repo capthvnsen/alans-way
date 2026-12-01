@@ -2594,7 +2594,7 @@ function loadXterm() {
         const view = terminalView(id);
         for (const ev of events) {
           if (ev.type === 'data') view.term.write(ev.data);
-          else { view.term.write('\r\n[Session ended]\r\n'); view.size = ''; }
+          else { view.term.write('\r\n[Terminal disconnected]\r\n'); view.size = ''; }
         }
       }
       terminalPending.clear();
@@ -2649,8 +2649,8 @@ function renderTerminal() {
 }
 function renderTerminalIdle(ended) {
   const windows = state.platform === 'win32', server = (state.vpsBrowser?.sshHost || '').trim();
-  $('terminal-idle-text').textContent = windows ? 'Terminal is not available on Windows yet.' : state.terminalNote || (ended ? 'Session ended.' : `Open a shell on ${server ? `the agent server (${server})` : 'this computer'}.`);
-  $('terminal-start').textContent = ended ? 'Restart terminal' : 'Start terminal';
+  $('terminal-idle-text').textContent = windows ? 'Terminal is not available on Windows yet.' : state.terminalNote || (ended ? 'Terminal disconnected.' : `Open a shell on ${server ? `the agent server (${server})` : 'this computer'}.`);
+  $('terminal-start').textContent = ended ? 'Reconnect' : 'Start terminal';
   $('terminal-start').hidden = windows;
 }
 $('terminal-start').onclick = () => { terminalFocus = true; loadXterm(); window.terminal.start(state.selectedBotId || '_'); };
@@ -2658,9 +2658,15 @@ window.terminal.onData((id, data) => {
   if (typeof window.Terminal === 'function' && window.FitAddon?.FitAddon) { terminalView(id).term.write(data); return; }
   const list = terminalPending.get(id) || []; list.push({ type: 'data', data }); terminalPending.set(id, list); loadXterm();
 });
-window.terminal.onExit((id) => {
+window.terminal.onExit((id, cause) => {
+  if (cause === 'user') {
+    terminalPending.delete(id);
+    const view = terminalViews.get(id);
+    if (view) { view.term.dispose?.(); view.host.remove(); terminalViews.delete(id); }
+    return;
+  }
   if (typeof window.Terminal === 'function' && window.FitAddon?.FitAddon) {
-    const view = terminalViews.get(id); if (view) { view.term.write('\r\n[Session ended]\r\n'); view.size = ''; }
+    const view = terminalViews.get(id); if (view) { view.term.write('\r\n[Terminal disconnected]\r\n'); view.size = ''; }
     return;
   }
   const list = terminalPending.get(id); if (list) list.push({ type: 'exit' });

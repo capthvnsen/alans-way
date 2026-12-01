@@ -471,7 +471,7 @@ const shownTabId = () => shownCanvas() === 'browser' ? activeTabId : '';
 // One shell per bot (key '_' with none selected), run on the saved agent server when there is one. Only showCanvas and the
 // terminal IPC below reach it, and both are driven by the Workspace window itself: no bot, tab, API or MCP call can.
 let terminalNote = '';
-const terminals = createTerminals({ onData: (id, data) => { if (win && !win.isDestroyed()) win.webContents.send('terminal:data', id, data); }, onExit: (id) => { if (win && !win.isDestroyed()) win.webContents.send('terminal:exit', id); broadcast(); } });
+const terminals = createTerminals({ onData: (id, data) => { if (win && !win.isDestroyed()) win.webContents.send('terminal:data', id, data); }, onExit: (id, cause) => { if (win && !win.isDestroyed()) win.webContents.send('terminal:exit', id, cause); broadcast(); } });
 process.on('exit', () => terminals.killAll());
 const terminalKey = () => prefs.selectedBotId || '_';
 function startTerminal(cols, rows) {
