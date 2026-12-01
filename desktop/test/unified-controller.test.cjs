@@ -122,6 +122,21 @@ test('Hermes controller messages merge with Telegram rows in time order and send
   await assert.rejects(() => h.controller.command('send', { lane: 'telegram', text: 'no' }), /Sending via Telegram comes later/);
 });
 
+test('showing a prepared entry reopens its Bot Chat after native chat moved away', async () => {
+  const h = controllerHarness({ nativeMessages: [{ id: 2, role: 'assistant', text: 'shared bot reply', ts: 20 }] });
+  h.controller.show({ botId: '1001', botName: 'Atlas' });
+  await ready(h.controller);
+  assert.equal(h.native._state.activeId, 'local-bot');
+
+  h.controller.hide();
+  await h.native.command('open', { sessionId: 'api_other' });
+  h.native._state.thread = { sessionId: 'api_other', messages: [] };
+  h.controller.show({ botId: '1001', botName: 'Atlas' });
+
+  assert.equal(h.native._state.activeId, 'local-bot');
+  assert.deepEqual(h.controller.state().messages.map((m) => m.text), ['shared bot reply']);
+});
+
 test('a Telegram read failure leaves the Hermes lane live and keeps older Telegram rows', async () => {
   const histories = { telegram_1: [row('telegram_1', 1, 'user', 'kept telegram row', 10)] };
   const h = controllerHarness({

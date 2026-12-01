@@ -57,6 +57,7 @@ const until = async (read, why, ms = 20000) => {
     const visible = (selector) => run(`(() => { const node = document.querySelector(${JSON.stringify(selector)}); return !!node && !node.classList.contains('hidden') && !!node.offsetParent; })()`);
     const unified = () => run('unifiedChat.getState()');
     const workspace = () => run('workspace.getState()');
+    const native = () => run('nativeChat.getState()');
     const rows = () => run(`[...document.querySelectorAll('#unified-pane .nc-list > .nc-row')].map(row => ({ lane: row.dataset.lane, text: row.innerText.replace(/\\s*Copy$/, '').trim(), tag: row.querySelector('.uc-lane-tag')?.textContent || '' }))`);
 
     await until(async () => (await workspace()).chatTarget === 'telegram', 'initial Telegram target');
@@ -145,7 +146,18 @@ const until = async (read, why, ms = 20000) => {
     await until(async () => (await workspace()).chatTarget === 'telegram', 'preference back off');
     assert.equal(await visible('#telegram-slot'), true, 'turning the preference back off restores the Telegram pane');
     assert.equal(await visible('#unified-pane'), false);
-    console.log('PASS: unified thread settings switch, Telegram picker, lane merge, and Bot Chat sending.');
+
+    await run(`workspace.command('show-native')`);
+    await until(async () => (await workspace()).chatTarget === 'native', 'native target');
+    await run(`nativeChat.command('open', { sessionId: 'api_1794430923_0a88b908' })`);
+    await until(async () => (await native()).activeId === 'api_1794430923_0a88b908', 'another native conversation active');
+    await run(`workspace.command('settings', { unifiedThread: true })`);
+    await until(async () => (await workspace()).chatTarget === 'unified', 'unified target again');
+    await until(async () => (await unified())?.lanes?.['hermes-desktop']?.health === 'live', 'unified Hermes lane live again');
+    await until(async () => (await native()).activeId === botChat.meta.id, 'unified reopens Bot Chat');
+    await until(async () => (await rows()).some((item) => item.lane === 'hermes-desktop' && item.text.includes('hermes fixture middle')), 'the shared Hermes row is visible again');
+
+    console.log('PASS: unified thread settings switch, Telegram picker, lane merge, Bot Chat sending, and Bot Chat reopening.');
     mock.close();
     quitFixture();
   } catch (error) {

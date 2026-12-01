@@ -118,8 +118,14 @@ function createUnifiedController({
     notify(project());
   }
 
+  function openEntryBotChat(entry) {
+    if (!entry?.botChatId || nativeChat.getState().activeId === entry.botChatId) return;
+    try { Promise.resolve(nativeChat.command('open', { sessionId: entry.botChatId })).catch(() => {}); } catch {}
+  }
+
   function refreshVisible({ includeNative = false } = {}) {
     if (!paneVisible() || !current) return;
+    openEntryBotChat(current);
     if (includeNative) nativeChat.activate?.();
     const store = current.store;
     if (!store) { push(); return; }
