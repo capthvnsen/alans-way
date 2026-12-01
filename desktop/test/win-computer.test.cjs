@@ -77,6 +77,19 @@ test('the Windows driver hit-tests coordinate clicks live and validates their su
   assert.match(ensure, /"stale_ref", "stale_ref: The app changed since your snapshot\. Take a fresh snapshot\."/);
 });
 
+test('the Windows driver stops input when PostMessage refuses delivery', () => {
+  const cs = fs.readFileSync(source, 'utf8');
+  assert.match(cs, /static void RequirePosted\(/);
+  assert.match(cs, /if \(!sent\) throw Err\(/, 'the first refusal throws before later input');
+  assert.match(cs, /The window closed or refused input\. Take a fresh snapshot\./);
+  const mouse = cs.slice(cs.indexOf('static Dictionary<string, object> StepMouse'), cs.indexOf('static bool VirtualKey'));
+  const key = cs.slice(cs.indexOf('static Dictionary<string, object> StepKey'), cs.indexOf('static bool IsMenuHost'));
+  for (const [name, body] of [['mouse', mouse], ['key', key]]) {
+    assert.equal((body.match(/PostMessage\(/g) || []).length, (body.match(/RequirePosted\(/g) || []).length, `${name} checks every PostMessage result`);
+    assert.ok(!/(^|[;\s])PostMessage\(/.test(body), `${name} never ignores PostMessage`);
+  }
+});
+
 test('the Windows driver keeps results when the post-step walk fails, sees UIA focus, and sends shift+letter', () => {
   const cs = fs.readFileSync(source, 'utf8');
   const act = cs.slice(cs.indexOf('static Dictionary<string, object> CmdAct'), cs.indexOf('static Dictionary<string, object> CmdMenu'));

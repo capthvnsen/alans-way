@@ -941,6 +941,10 @@ static class WinComputer {
     return new IntPtr((high << 16) | (low & 0xFFFF));
   }
 
+  static void RequirePosted(bool sent) {
+    if (!sent) throw Err("not_found", "The window closed or refused input. Take a fresh snapshot.");
+  }
+
   static Dictionary<string, object> StepMouse(int pid, Dictionary<string, object> step, bool right) {
     AutomationElement element;
     double cx, cy;
@@ -970,14 +974,14 @@ static class WinComputer {
     ScreenToClient(hwnd, ref point);
     IntPtr at = Long(point.X, point.Y);
     if (right) {
-      PostMessage(hwnd, WmRButtonDown, new IntPtr(2), at);
-      PostMessage(hwnd, WmRButtonUp, IntPtr.Zero, at);
-      PostMessage(hwnd, WmContextMenu, hwnd, Long((int)Math.Round(cx), (int)Math.Round(cy)));
+      RequirePosted(PostMessage(hwnd, WmRButtonDown, new IntPtr(2), at));
+      RequirePosted(PostMessage(hwnd, WmRButtonUp, IntPtr.Zero, at));
+      RequirePosted(PostMessage(hwnd, WmContextMenu, hwnd, Long((int)Math.Round(cx), (int)Math.Round(cy))));
     } else {
-      PostMessage(hwnd, WmLButtonDown, new IntPtr(1), at);
-      PostMessage(hwnd, WmLButtonUp, IntPtr.Zero, at);
-      PostMessage(hwnd, WmLButtonDblClk, new IntPtr(1), at);
-      PostMessage(hwnd, WmLButtonUp, IntPtr.Zero, at);
+      RequirePosted(PostMessage(hwnd, WmLButtonDown, new IntPtr(1), at));
+      RequirePosted(PostMessage(hwnd, WmLButtonUp, IntPtr.Zero, at));
+      RequirePosted(PostMessage(hwnd, WmLButtonDblClk, new IntPtr(1), at));
+      RequirePosted(PostMessage(hwnd, WmLButtonUp, IntPtr.Zero, at));
     }
     return Done("postmessage");
   }
@@ -1036,9 +1040,9 @@ static class WinComputer {
     long scan = vk == 0 ? 0 : MapVirtualKey(vk, 0);
     long down = 1 | (scan << 16) | (extended ? (1L << 24) : 0);
     long up = down | (1L << 30) | (1L << 31);
-    if (vk != 0) PostMessage(target, WmKeyDown, new IntPtr((long)vk), new IntPtr(down));
-    if (character != '\0') PostMessage(target, WmChar, new IntPtr((int)character), new IntPtr(down));
-    if (vk != 0) PostMessage(target, WmKeyUp, new IntPtr((long)vk), new IntPtr(up));
+    if (vk != 0) RequirePosted(PostMessage(target, WmKeyDown, new IntPtr((long)vk), new IntPtr(down)));
+    if (character != '\0') RequirePosted(PostMessage(target, WmChar, new IntPtr((int)character), new IntPtr(down)));
+    if (vk != 0) RequirePosted(PostMessage(target, WmKeyUp, new IntPtr((long)vk), new IntPtr(up)));
     return Done("postmessage");
   }
 
