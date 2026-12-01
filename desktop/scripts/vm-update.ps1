@@ -468,8 +468,16 @@ function Undo-Checkout([bool]$RestartBroker = $false) {
         $script:RollbackNote = " The checkout is back on $was but its dependencies could not be reinstalled; run npm ci in $Checkout\desktop."
         return
     }
-    if ($RestartBroker) { Restart-Broker }
-    $script:RollbackNote = " Rolled back to $was."
+    if ($RestartBroker) {
+        Restart-Broker
+        if ($script:Restarted) {
+            $script:RollbackNote = " Rolled back to $was and restarted the browser host."
+        } else {
+            $script:RollbackNote = " Rolled back to $was, but the browser host could not be restarted; run: Start-ScheduledTask -TaskName AlansWay_Browser."
+        }
+    } else {
+        $script:RollbackNote = " Rolled back to $was."
+    }
 }
 
 # Checkout discovery matches setup.sh: the app lives under the user's
@@ -619,11 +627,24 @@ try {
     $r = Invoke-Git @('symbolic-ref', '-q', '--short', 'HEAD')
     $script:PrevRef = if ($r.code -eq 0 -and $r.out) { $r.out } else { $script:PrevHead }
     $r = Invoke-Git @('-c', 'advice.detachedHead=false', 'checkout', '-q', "refs/tags/$Tag")
-    if ($r.code -ne 0) { Fail "could not check out $Tag`: $($r.out); review git status in $Checkout" }
+    if ($r.code -ne 0) {
+        $after = Invoke-Git @('rev-parse', 'HEAD') $false $true
+        if ($after.code -eq 0 -and $after.out -ne $script:PrevHead) {
+            Undo-Checkout
+            Fail "could not check out $Tag`: $($r.out).$($script:RollbackNote)"
+        }
+        Fail "could not check out $Tag`: $($r.out); review git status in $Checkout"
+    }
     $r = Invoke-Git @('rev-parse', 'HEAD')
-    if ($r.code -ne 0) { Fail "git inspection failed: $($r.out)" }
+    if ($r.code -ne 0) {
+        Undo-Checkout
+        Fail "git inspection failed: $($r.out).$($script:RollbackNote)"
+    }
     $head = $r.out
-    if ($head -ne $want) { Fail "checkout did not land on $Tag; refusing to run it" }
+    if ($head -ne $want) {
+        Undo-Checkout
+        Fail "checkout did not land on $Tag; refusing to run it.$($script:RollbackNote)"
+    }
     Write-Output "vm-update: checkout pinned at $Tag"
 
     # Past the switch any failure, thrown or not, puts the old checkout back.
@@ -646,6 +667,14 @@ try {
 finally { Pop-Location }
 
 Restart-Broker
+if (-not $script:Restarted) {
+    # A restart command that failed after stopping the task leaves the guest
+    # worse than before the update even when the old broker process is gone.
+    # Put the previous checkout and dependencies back, then make the start
+    # part of the rollback before reporting the failure.
+    Undo-Checkout $true
+    Fail "the browser host could not be restarted on $Tag.$($script:RollbackNote)"
+}
 
 $deadline = (Get-Date).AddSeconds((EnvInt 'ALANS_WAY_VM_HEALTH_WAIT' 45))
 $healthy = $false
@@ -670,5 +699,6 @@ if (-not $healthy) {
 }
 
 # The app tools are already updated; a plugin error must stay a warning, never lose the result line.
+$script:Version = $wanted
 try { Update-HermesPlugins } catch { Write-Output "vm-update: plugin update stopped: $(Safe-Reason $_.Exception.Message)" }
 Write-Result $true ''
