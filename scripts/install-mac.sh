@@ -179,19 +179,33 @@ fi
 
 say "Installing to $DEST"
 # Swap by rename so the old app is only deleted once the new one is in place.
-# A run killed mid-swap leaves the old app only at $DEST.old; put it back first.
-[ -e "$DEST" ] || [ ! -e "$DEST.old" ] || mv "$DEST.old" "$DEST"
-rm -rf "$DEST.new" "$DEST.old"
-ditto "$SOURCE_APP" "$DEST.new"
-[ -f "$DEST.new/Contents/Info.plist" ] && [ -x "$DEST.new/Contents/MacOS/$APP_NAME" ] \
-  || { rm -rf "$DEST.new"; die "the copied app is incomplete; the installed app was left as it was"; }
-if [ -e "$DEST" ]; then
-  mv "$DEST" "$DEST.old" || { rm -rf "$DEST.new"; die "could not move the installed app aside; it was left as it was"; }
+# A run killed mid-swap can leave the old app only at $DEST.old; put it back
+# before touching either leftover. Both staging names sit beside the
+# destination, so every rename below stays on the same volume.
+if [ ! -e "$DEST" ] && [ -e "$DEST.old" ]; then
+  mv "$DEST.old" "$DEST" \
+    || die "a previous interrupted install left the app at $DEST.old; move it back to $DEST and try again"
 fi
-mv "$DEST.new" "$DEST" || {
-  [ ! -e "$DEST.old" ] || mv "$DEST.old" "$DEST"
-  die "could not put the new app in place; the previous app was restored"
-}
+rm -rf "$DEST.new" "$DEST.old"
+if ! ditto "$SOURCE_APP" "$DEST.new"; then
+  rm -rf "$DEST.new" 2>/dev/null || true
+  die "could not copy the new app next to $DEST; the installed app was left as it was"
+fi
+[ -f "$DEST.new/Contents/Info.plist" ] && [ -x "$DEST.new/Contents/MacOS/$APP_NAME" ] \
+  || { rm -rf "$DEST.new" 2>/dev/null || true; die "the copied app is incomplete; the installed app was left as it was"; }
+if [ -e "$DEST" ]; then
+  mv "$DEST" "$DEST.old" || { rm -rf "$DEST.new" 2>/dev/null || true; die "could not move the installed app aside; it was left as it was"; }
+fi
+if ! mv "$DEST.new" "$DEST"; then
+  rm -rf "$DEST.new" 2>/dev/null || true
+  if [ -e "$DEST.old" ]; then
+    if mv "$DEST.old" "$DEST"; then
+      die "could not put the new app in place; the previous app was restored"
+    fi
+    die "could not put the new app in place; the previous app is preserved at $DEST.old — move it back to $DEST"
+  fi
+  die "could not put the new app in place; nothing was installed"
+fi
 rm -rf "$DEST.old"
 open "$DEST"
 

@@ -77,6 +77,72 @@ async function download(url, file, { timeoutMs = DOWNLOAD_MS } = {}) {
   }
 }
 
+function removeQuietly(target) {
+  try { fs.rmSync(target, { recursive: true, force: true }); } catch {}
+}
+
+function stagedAppComplete(staged, productName) {
+  const executable = path.join(staged, 'Contents', 'MacOS', productName);
+  try {
+    return fs.existsSync(path.join(staged, 'Contents', 'Info.plist'))
+      && fs.statSync(executable).isFile()
+      && (fs.statSync(executable).mode & 0o111) !== 0;
+  } catch {
+    return false;
+  }
+}
+
+// Stage beside the bundle, then swap by rename. The two renames are not one
+// atomic operation, so a process killed between them can leave the old app only
+// at .old; the next update puts it back before clearing either leftover.
+function prepareAppSwap(bundlePath) {
+  const staged = `${bundlePath}.update`, old = `${bundlePath}.old`;
+  if (!fs.existsSync(bundlePath) && fs.existsSync(old)) {
+    try { fs.renameSync(old, bundlePath); } catch {
+      throw new Error(`A previous update left the app at ${old}. Move it back to ${bundlePath} and try again.`);
+    }
+  }
+  if (!fs.existsSync(bundlePath)) throw new Error(`The installed app is missing at ${bundlePath}. Reinstall it before updating.`);
+  try {
+    fs.rmSync(staged, { recursive: true, force: true });
+    fs.rmSync(old, { recursive: true, force: true });
+  } catch {
+    throw new Error('A leftover update copy could not be cleared; the installed app was left unchanged.');
+  }
+  return { staged, old };
+}
+
+function swapAppBundle(bundlePath, sourceApp, run = execFileSync) {
+  const { staged, old } = prepareAppSwap(bundlePath);
+  const productName = path.basename(bundlePath, '.app');
+  try { run('ditto', [sourceApp, staged]); } catch {
+    removeQuietly(staged);
+    throw new Error('The update could not be copied next to the app; the installed app was left unchanged.');
+  }
+  if (!stagedAppComplete(staged, productName)) {
+    removeQuietly(staged);
+    throw new Error('The copied update is incomplete; the installed app was left unchanged.');
+  }
+  try { fs.renameSync(bundlePath, old); } catch {
+    removeQuietly(staged);
+    throw new Error('The installed app could not be moved aside; it was left unchanged.');
+  }
+  try {
+    fs.renameSync(staged, bundlePath);
+  } catch {
+    removeQuietly(staged);
+    if (fs.existsSync(old)) {
+      try { fs.renameSync(old, bundlePath); } catch {
+        throw new Error(`The update could not be put in place; the previous app is preserved at ${old}. Move it back to ${bundlePath}.`);
+      }
+      throw new Error('The update could not be put in place; the previous app was restored.');
+    }
+    throw new Error('The update could not be put in place; the installed app was left unchanged.');
+  }
+  removeQuietly(old);
+  removeQuietly(staged);
+}
+
 // Downloaded by the app itself, the image carries no quarantine flag, so the
 // new version opens without another Gatekeeper prompt.
 async function installMacUpdate({ tag, bundlePath }) {
@@ -97,14 +163,7 @@ async function installMacUpdate({ tag, bundlePath }) {
       if (!app) throw new Error('The update image has no app in it.');
       const id = execFileSync('defaults', ['read', path.join(mount, app, 'Contents', 'Info'), 'CFBundleIdentifier'], { encoding: 'utf8' }).trim();
       if (id !== BUNDLE_ID) throw new Error('The update image holds a different app.');
-      // Stage beside the bundle, then rename: a failure never leaves half an app.
-      const staged = `${bundlePath}.update`, old = `${bundlePath}.old`;
-      fs.rmSync(staged, { recursive: true, force: true });
-      fs.rmSync(old, { recursive: true, force: true });
-      execFileSync('ditto', [path.join(mount, app), staged]);
-      fs.renameSync(bundlePath, old);
-      try { fs.renameSync(staged, bundlePath); } catch (error) { fs.renameSync(old, bundlePath); throw error; }
-      fs.rmSync(old, { recursive: true, force: true });
+      swapAppBundle(bundlePath, path.join(mount, app));
     } finally {
       try { execFileSync('hdiutil', ['detach', '-quiet', mount]); } catch {}
     }
@@ -113,4 +172,4 @@ async function installMacUpdate({ tag, bundlePath }) {
   }
 }
 
-module.exports = { download, bundleLocation, isNewer, canSelfUpdate, isDeveloperIdSigned, updaterDriver, checkLatest, installMacUpdate };
+module.exports = { download, bundleLocation, isNewer, canSelfUpdate, isDeveloperIdSigned, updaterDriver, checkLatest, installMacUpdate, swapAppBundle };
