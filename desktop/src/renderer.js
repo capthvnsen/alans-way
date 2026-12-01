@@ -662,7 +662,7 @@ function renderUpdate() {
   $('bundle-banner-text').textContent = state.bundleWarning || '';
   $('bundle-banner-dismiss').onclick = () => command('dismiss-bundle-warning');
   if (u.justUpdatedFrom) {
-    toast(`Updated to ${state.version}.${u.vmRetry?.show ? ' A VM update did not finish: use Retry above, or send your bot the update prompt from Settings → Agent setup.' : ''}${state.platform === 'darwin' ? ' If your bot can no longer use this Mac, turn Alan’s Workspace off and on again in System Settings → Privacy & Security → Accessibility.' : ''}`);
+    toast(`Updated to ${state.version}.${u.vmRetry?.show ? ' A VM update did not finish: use Retry above, or send your bot the update prompt from Settings → Agent setup.' : ''}${state.platform === 'darwin' ? ' If your bot can no longer use this Mac, turn Alan’s Workspace (listed as alans-way-localapp) off and on again in System Settings → Privacy & Security → Accessibility.' : ''}`);
     command('dismiss-updated');
   }
 }
@@ -1316,7 +1316,7 @@ function showCookieSettings(body) {
 }
 function showMacPermissions(body) {
   command('request-screen-permission');
-  body.append(element('p', 'settings-note', 'In System Settings, look for Alan’s Workspace.'));
+  body.append(element('p', 'settings-note', 'In System Settings, this app is listed as alans-way-localapp.'));
   const rows = [['accessibility', 'Accessibility'], ['screen', 'Screen Recording']].map(([pane, label]) => {
     const row = element('div', 'setting-row'), status = element('span', '', `${label}: checking…`), open = element('button', 'secondary-button', 'Open settings');
     open.setAttribute('aria-label', `Open ${label} settings`);
