@@ -169,13 +169,13 @@ test('Restart to finish asks before interrupting a working bot, and a run holds 
 test('hermesUpdateDetail always reports whether the bot messaged', () => {
   const base = { before: '0.21.6', version: '0.21.7', updated: true };
   assert.equal(hermesUpdateDetail({ ok: true, messaged: true, messages: [{ profile: 'default', sent: true, error: '' }], ...base }, 'VPS'),
-    'Hermes updated to v0.21.7 on the VPS; your bot messaged you on Telegram.');
+    'Hermes updated to 0.21.7 on the VPS; your bot messaged you on Telegram.');
   assert.equal(hermesUpdateDetail({ ok: true, updated: false, current: true, messaged: true, messages: [], version: '0.21.7' }, 'VPS'),
     'Hermes is already up to date on the VPS; your bot messaged you on Telegram.');
   assert.equal(hermesUpdateDetail({ ok: true, messaged: false, messages: [{ profile: 'default', sent: false, error: 'no telegram' }], ...base }, 'VPS'),
-    'Hermes updated to v0.21.7 on the VPS, but the bot could not message you: no telegram');
+    'Hermes updated to 0.21.7 on the VPS, but the bot could not message you: no telegram');
   assert.equal(hermesUpdateDetail({ ok: true, messaged: false, messages: [], ...base }, 'VPS'),
-    'Hermes updated to v0.21.7 on the VPS, but the bot could not message you (no Hermes profile answered)');
+    'Hermes updated to 0.21.7 on the VPS, but the bot could not message you (no Hermes profile answered)');
   assert.equal(hermesUpdateDetail({ ok: false, error: 'git pull failed', messaged: true, messages: [] }, 'VPS'),
     'git pull failed Your bot still messaged you.');
   assert.equal(hermesUpdateDetail({ ok: false, error: 'git pull failed', messaged: false, messages: [] }, 'VPS'),

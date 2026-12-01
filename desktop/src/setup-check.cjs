@@ -57,6 +57,9 @@ function bundledConnectorReachable({ platform, isPackaged, execPath, home }) {
 
 const row = (group, level, title, fix = '', action = null) => ({ group, level, title, fix, action });
 
+const PLUGIN_DISPLAY_NAMES = { 'alans-way': 'Open Alan plugin', 'alans-way-computer': 'Open Alan plugin for computer use' };
+const pluginDisplayName = (name) => PLUGIN_DISPLAY_NAMES[name] || name;
+
 const WHERE = { duplicate: 'a duplicate copy', downloads: 'your Downloads folder', dmg: 'a mounted disk image', other: 'outside Applications' };
 // Text for the in-app banner and the Check setup row; null when all is well.
 function bundleWarning(bundle, productName) {
@@ -91,7 +94,7 @@ function computerRows({ platform, local }) {
       rows.push(local.permissions.screen === 'granted'
         ? row('computer', 'ok', 'Screen Recording is on')
         : local.permissions.screen !== 'denied' ? row('computer', 'warn', 'Screen Recording could not be checked', 'Retry the permission check.')
-        : row('computer', 'warn', 'Screen Recording is off', 'Enable alans-way-localapp in System Settings > Privacy & Security > Screen & System Audio Recording (Screen Recording on older macOS). Available app controls and menus still work.', 'open-screen'));
+        : row('computer', 'warn', 'Screen Recording is off', 'Enable Alan’s Workspace in System Settings > Privacy & Security > Screen & System Audio Recording (Screen Recording on older macOS). Available app controls and menus still work.', 'open-screen'));
       if (local.permissions.restartRequired) rows.push(row('computer', 'warn', "Quit and reopen Alan's Workspace", 'After enabling Screen Recording, quit and reopen to apply the grant. Available app controls and menus still work.', 'relaunch-for-permissions'));
     }
   }
@@ -117,10 +120,10 @@ function connectionRows({ connection }) {
 
 function pluginRow(group, prefix, plugin, pluginTag) {
   const behind = plugin.class === 'catalog' ? plugin.updateAvailable : pluginTag ? isNewer(pluginTag, plugin.version) : null;
-  if (typeof behind !== 'boolean') return row(group, 'warn', `${prefix}Couldn’t check ${plugin.name} for updates`, plugin.reason || 'The server couldn’t reach GitHub. Check again later.');
+  if (typeof behind !== 'boolean') return row(group, 'warn', `${prefix}Couldn’t check ${pluginDisplayName(plugin.name)} for updates`, plugin.reason || 'The server couldn’t reach GitHub. Check again later.');
   return behind
-    ? row(group, 'warn', `${prefix}${plugin.name} ${plugin.version} has an update`, UPDATE, 'update-server')
-    : row(group, 'ok', `${prefix}${plugin.name} ${plugin.version} is the latest published version`);
+    ? row(group, 'warn', `${prefix}${pluginDisplayName(plugin.name)} ${plugin.version} has an update`, UPDATE, 'update-server')
+    : row(group, 'ok', `${prefix}${pluginDisplayName(plugin.name)} ${plugin.version} is the latest published version`);
 }
 
 function serverRows({ appVersion, hostTarget = appVersion, server }) {
@@ -146,13 +149,13 @@ function serverRows({ appVersion, hostTarget = appVersion, server }) {
   else if (server.version && server.hostVersion && server.hostVersion !== server.version) rows.push(row(s, 'warn', 'The server’s browser is running an older version', 'Update the server to restart it.', 'update-server'));
   else if (server.version && server.hostVersion) rows.push(row(s, 'ok', 'The server’s browser is running'));
   const profiles = server.profiles || [];
-  if (!profiles.length) rows.push(row(s, 'warn', 'No Hermes profile on the server has the Open Alan Plugin', SETUP_PROMPT));
+  if (!profiles.length) rows.push(row(s, 'warn', 'No Hermes profile on the server has the Open Alan plugin', SETUP_PROMPT));
   for (const p of profiles) {
-    const prefix = profiles.length > 1 ? `${p.profile}: ` : '';
+    const prefix = profiles.length > 1 ? `profile ${p.profile}: ` : '';
     if (p.checked === false) { rows.push(row(s, 'warn', `${prefix}Not checked (out of time)`, 'Check again later.')); continue; }
     for (const plugin of p.plugins || []) rows.push(pluginRow(s, prefix, plugin, server.pluginTag));
     rows.push(p.computerBackend === 'alans-way-computer'
-      ? row(s, 'ok', `${prefix}Computer use goes through the Open Alan Plugin`)
+      ? row(s, 'ok', `${prefix}Computer use goes through the Open Alan plugin`)
       : row(s, 'warn', `${prefix}Computer use runs on Hermes’s built-in backend`, 'Update Hermes to a build with the computer-use provider API, then paste the setup prompt to your bot again.'));
   }
   // One audit per server; setup.sh names the profile in its own lines.

@@ -1565,7 +1565,7 @@ test('a failed named-profile gateway start under supervisord shows recovery desp
     ['work', 'alans-way', 'updated'],
   ], 'both refused updates ran while the gateways were down');
   assert.deepEqual(vmPluginLines(result).at(-1), {
-    text: 'Your agent needs a restart to load the new plugin. On your VM run: hermes -p work gateway start',
+    text: 'Your agent needs a restart to load the new plugin. On your server, run: hermes -p work gateway start',
     tone: 'warn',
   }, 'the dialog displays recovery for the named gateway that stayed down');
   assert.equal(result.gatewayRestarted, false, 'every previously live gateway must recover');
@@ -1608,7 +1608,7 @@ test('a failed named-profile gateway start under systemd shows recovery despite 
     ['work', 'alans-way', 'updated'],
   ], 'both refused updates ran while the gateways were down');
   assert.deepEqual(vmPluginLines(result).at(-1), {
-    text: 'Your agent needs a restart to load the new plugin. On your VM run: hermes -p work gateway start',
+    text: 'Your agent needs a restart to load the new plugin. On your server, run: hermes -p work gateway start',
     tone: 'warn',
   }, 'the dialog displays recovery for the named gateway that stayed down');
   assert.equal(result.gatewayRestarted, false, 'every previously live gateway must recover');
@@ -1672,7 +1672,7 @@ for (const namedFails of [true, false]) {
     if (namedFails) {
       assert.equal(result.gatewayRestartCmd, 'hermes gateway start; hermes -p work gateway start');
       assert.deepEqual(vmPluginLines(result).at(-1), {
-        text: 'Your agent needs a restart to load the new plugin. On your VM run: hermes gateway start; hermes -p work gateway start',
+        text: 'Your agent needs a restart to load the new plugin. On your server, run: hermes gateway start; hermes -p work gateway start',
         tone: 'warn',
       });
     } else {

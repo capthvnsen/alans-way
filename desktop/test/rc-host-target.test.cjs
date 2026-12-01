@@ -51,7 +51,7 @@ test('RC host planning never invents a stable tag, downgrades, or updates local/
   for (const hostLatest of ['', '0.21.7-rc.3', '0.21.6+build.1', 'garbage']) {
     const options = { app: '0.21.7-rc.2', cache: { ...cache, hostLatest } };
     assert.equal(hostStep(options), undefined, hostLatest);
-    assert.equal(describeVersions(options).components.find((row) => row.id === 'host').status, 'latest not checked yet');
+    assert.equal(describeVersions(options).components.find((row) => row.id === 'host').status, 'latest version not checked');
   }
   for (const changes of [{ host: '0.21.6' }, { host: '0.21.7' }, { where: 'local' }, { offline: true }]) {
     assert.equal(hostStep({ app: '0.21.7-rc.2', cache: { ...cache, ...changes } }), undefined);

@@ -66,8 +66,8 @@ function renderBots() {
   list.classList.toggle('hidden', !!search && !found);
   $('bot-search-clear').classList.toggle('hidden', !search);
   $('bot-search-empty').classList.toggle('hidden', !search || found > 0);
-  $('bot-search-status').textContent = search ? (found ? `${found} agent${found === 1 ? '' : 's'} found.` : 'No agents found.') : '';
-  list.setAttribute('aria-label', `Your agents (${count})`);
+  $('bot-search-status').textContent = search ? (found ? `${found} bot${found === 1 ? '' : 's'} found.` : 'No bots found.') : '';
+  list.setAttribute('aria-label', `Your bots (${count})`);
   $('empty-bots').classList.toggle('hidden', !!search || state.bots.length > 0 || !!state.hermesBot);
   $('empty-bots').querySelector('p').textContent = state.telegramStatus === 'connected' ? 'Finding your Telegram bot chats…' : 'Sign in to Telegram to load your bot chats here.';
   const selectedKey = rows.some(row => row.bot.id === selectedId) ? selectedId : undefined;
@@ -238,8 +238,8 @@ function renderTabs() {
     select.append(tabIcon(tab), element('span', 'tab-title', tab.title || 'New tab')); node.append(select);
     if (tab.controller === 'agent') { node.classList.add('agent'); node.append(element('span', 'agent-dot')); }
     if (tab.agentBusy) node.classList.add('busy');
-    if (tab.handback?.state === 'awaiting_human') { const badge = element('span', 'needs-you-badge'); badge.style.setProperty('--h', String(tab.agentHue ?? 168)); badge.title = `${state.bots.find(bot=>bot.id===tab.botId)?.name || 'Agent'} needs you`; node.append(badge); }
-    node.title = `${tab.title || 'New tab'}${tab.host ? ` · ${hostName(tab.host)} · ${state.bots.find(bot=>bot.id===tab.botId)?.name || tab.botId}${tab.controller === 'agent' ? ' · agent-controlled' : ''}` : ''}`;
+    if (tab.handback?.state === 'awaiting_human') { const badge = element('span', 'needs-you-badge'); badge.style.setProperty('--h', String(tab.agentHue ?? 168)); badge.title = `${state.bots.find(bot=>bot.id===tab.botId)?.name || 'Bot'} needs you`; node.append(badge); }
+    node.title = `${tab.title || 'New tab'}${tab.host ? ` · ${hostName(tab.host)} · ${state.bots.find(bot=>bot.id===tab.botId)?.name || tab.botId}${tab.controller === 'agent' ? ' · bot-controlled' : ''}` : ''}`;
     node.onclick = () => command('activate', { id: tab.id, host: tab.host });
     select.onkeydown = (event) => {
       if (event.key === 'Delete') { event.preventDefault(); if (tab.host !== 'vps') command('close-tab', { id: tab.id, host: tab.host }); return; }
@@ -305,7 +305,7 @@ function renderTabsPanel() {
     const row = element('div', `tabs-panel-row${selected ? ' active' : ''}`); row.dataset.tabId = tab.id; row.dataset.host = tab.host;
     const pick = element('button', 'tabs-panel-select'); pick.setAttribute('role', 'menuitemradio'); pick.setAttribute('aria-checked', String(selected));
     pick.setAttribute('aria-label', tab.title || 'New tab');
-    const owner = tab.host ? `${hostName(tab.host)} · ${state.bots.find(bot => bot.id === tab.botId)?.name || tab.botId}${tab.controller === 'agent' ? ' · agent-controlled' : ''}` : '';
+    const owner = tab.host ? `${hostName(tab.host)} · ${state.bots.find(bot => bot.id === tab.botId)?.name || tab.botId}${tab.controller === 'agent' ? ' · bot-controlled' : ''}` : '';
     pick.title = `${tab.title || 'New tab'}${owner ? ` · ${owner}` : ''}`;
     pick.append(tabIcon(tab), element('span', 'tab-title', tab.title || 'New tab'), element('span', 'tabs-panel-owner', owner));
     pick.onclick = () => { command('activate', { id: tab.id, host: tab.host }); setTabsPanel(false); };
@@ -475,7 +475,7 @@ function render(next) {
   document.documentElement.style.setProperty('--chat-width', `${state.chatWidth}px`);
   $('shell').classList.toggle('bots-hidden', state.showBots === false);
   $('bots-toggle').setAttribute('aria-pressed', String(state.showBots !== false));
-  $('bots-toggle').title = state.showBots === false ? 'Show agent list' : 'Hide agent list';
+  $('bots-toggle').title = state.showBots === false ? 'Show bot list' : 'Hide bot list';
   // The chat pane hosts either the Telegram WebContentsView or the native
   // Hermes DOM surface. When the Hermes pane is up the slot collapses and its
   // reported rect goes zero — main then hides the Telegram view for us.
@@ -550,15 +550,15 @@ function render(next) {
   controlButton.textContent = control.text;
   controlButton.classList.toggle('agent', tab?.controller === 'agent');
   controlButton.disabled = control.disabled;
-  const askBot = $('ask-bot'); askBot.disabled = !tab || !/^https?:\/\//.test(tab?.url || ''); askBot.title = tab ? `Share ${tab.title || 'this page'} with ${bot?.name || 'the selected bot'}` : 'Discuss this page with your agent'; askBot.textContent = bot ? `Discuss this page with ${bot.name}` : 'Discuss this page with your agent';
+  const askBot = $('ask-bot'); askBot.disabled = !tab || !/^https?:\/\//.test(tab?.url || ''); askBot.title = tab ? `Share ${tab.title || 'this page'} with ${bot?.name || 'the selected bot'}` : 'Discuss this page with your bot'; askBot.textContent = bot ? `Discuss this page with ${bot.name}` : 'Discuss this page with your bot';
   $('browser-slot').classList.toggle('agent-live', !!tab && tab.controller === 'agent');
   const controlOffer = /^(Give|Take)/.test(controlButton.textContent) ? ` · ${controlButton.textContent}` : '';
-  controlButton.title = tab ? `Browser runs on ${tab.host==='vps'||tab.host==='remote'?'the '+remoteName():'your '+thisComputer()} · ${tab.controller === 'agent' ? (sharedTab ? 'Agents share control' : `${ownerName || 'Agent'} controls it`) : `You control it${sharedTab && !state.selectedBotId ? ' · an agent can claim it' : ''}`}${controlOffer}` : 'Open a browser tab first';
+  controlButton.title = tab ? `Browser runs on ${tab.host==='vps'||tab.host==='remote'?'the '+remoteName():'your '+thisComputer()} · ${tab.controller === 'agent' ? (sharedTab ? 'Bots share control' : `${ownerName || 'Bot'} controls it`) : `You control it${sharedTab && !state.selectedBotId ? ' · a bot can claim it' : ''}`}${controlOffer}` : 'Open a browser tab first';
   if (document.activeElement !== $('address')) $('address').value = tab?.recoveryUrl || (tab?.internal ? '' : tab?.url || '');
   $('browser-error-banner').classList.toggle('hidden', !tab?.error);
   $('browser-error-text').textContent = tab?.error ? `${tab.error}${tab.recoveryUrl ? ` · ${tab.recoveryUrl}` : ''}` : '';
   $('reload').title = tab?.error ? 'Reload page' : 'Reload';
-  const agentName = tab ? state.bots.find(bot => bot.id === tab.botId)?.name || 'Agent' : '';
+  const agentName = tab ? state.bots.find(bot => bot.id === tab.botId)?.name || 'Bot' : '';
   // The retired local copy of a handed-off tab is the way back: it offers to
   // pull the remote tab's current page state onto this computer again.
   const handedOff = tab?.handoff?.phase === 'handed_off' && tab.handoff.destinationTabId ? tab.handoff.destinationTabId : '';
@@ -570,7 +570,7 @@ function render(next) {
   handoffButton.classList.toggle('hidden', !canHandoff);
   handoffButton.disabled = !canHandoff || handoffBusy;
   handoffButton.textContent = handoffBusy ? 'Moving…' : handedOff ? 'Move back' : `Move to ${remoteName()}`;
-  handoffButton.title = `${handedOff ? `Bring the ${remoteName()} copy of this page back to your ${thisComputer()}` : `Move ${agentName || 'the agent'}’s page to the ${remoteName()} desktop`}. ${state.carrySignIns ? 'Its sign-in cookies go along over Tailscale; passwords and site storage stay.' : 'Sign-ins stay here (Settings › General).'}`;
+  handoffButton.title = `${handedOff ? `Bring the ${remoteName()} copy of this page back to your ${thisComputer()}` : `Move ${agentName || 'the bot'}’s page to the ${remoteName()} desktop`}. ${state.carrySignIns ? 'Its sign-in cookies go along over Tailscale; passwords and site storage stay.' : 'Sign-ins stay here (Settings › General).'}`;
   // The VM resumed agent tabs while this computer slept; say so once.
   const continued = state.continuedNotice;
   if (continued && !resumeToasts.has(`continued:${continued.at}`)) { resumeToasts.add(`continued:${continued.at}`); toast(`${continued.count === 1 ? 'A task' : `${continued.count} tasks`} continued on the ${remoteName()} while this computer was away. Press Move back to bring ${continued.count === 1 ? 'it' : 'one'} here.`); }
@@ -581,7 +581,7 @@ function render(next) {
   $('needs-you-banner').classList.toggle('hidden', !needsYou);
   if (needsYou) {
     $('needs-you-banner').style.setProperty('--h', String(handbackTab.agentHue ?? 168));
-    $('needs-you-text').textContent = `${state.bots.find(bot => bot.id === handbackTab.botId)?.name || 'Agent'} needs you: ${needsYou.note || HANDBACK_TEXT[needsYou.reason] || 'take a look.'}`;
+    $('needs-you-text').textContent = `${state.bots.find(bot => bot.id === handbackTab.botId)?.name || 'Bot'} needs you: ${needsYou.note || HANDBACK_TEXT[needsYou.reason] || 'take a look.'}`;
   }
   // Main clears the takeover notice a few seconds after a bot took the tab.
   const takeover = tab?.takeover && tab.controller === 'agent';
@@ -602,7 +602,7 @@ function render(next) {
   $('record-button').classList.toggle('recording', !!recording);
   $('record-button').setAttribute('aria-checked', String(!!recording));
   $('record-button').textContent = recording ? 'Stop recording' : 'Record a task';
-  $('record-button').title = recording ? 'Stop recording and save' : tab?.controller === 'agent' ? 'Take over this tab to record a task' : 'Record a task to teach your agent';
+  $('record-button').title = recording ? 'Stop recording and save' : tab?.controller === 'agent' ? 'Take over this tab to record a task' : 'Record a task to teach your bot';
   $('recording-banner').classList.toggle('hidden', !recording);
   if (recording) $('recording-text').textContent = `Recording${recording.tabId === tab?.id ? '' : ' another tab'} · ${recording.steps} ${recording.steps === 1 ? 'step' : 'steps'}. Do the task once. Passwords, card numbers and codes are never saved.`;
   if (lastRecording && !recording && lastRecording.startedAt !== stoppedRecordingAt) toast('Recording stopped. Anything it caught is in Settings → Recordings.');
@@ -611,7 +611,7 @@ function render(next) {
   renderHandoffNote(tab);
   renderToolbarAttention();
   renderAttention();
-  const notes = { login: 'Sign in with your Telegram account. Your bots appear on the left.', connected: 'Your Telegram account · bot chats only', locked: 'Unlock Telegram to load your bot chats.', offline: 'Telegram is offline. Retrying automatically; or sync in Settings.', loading: 'Connecting to Telegram…', 'layout-changed': 'Telegram layout changed. Bot chats may not load until Alan’s Workspace is updated.' };
+  const notes = { login: 'Sign in with your Telegram account. Your bots appear on the left.', connected: 'Your Telegram account · bot chats only', locked: 'Unlock Telegram to load your bot chats.', offline: 'Telegram is offline. It will retry on its own. You can sync in Settings.', loading: 'Connecting to Telegram…', 'layout-changed': 'Telegram layout changed. Bot chats may not load until Alan’s Workspace is updated.' };
   $('telegram-note').textContent = notes[state.telegramStatus] || notes.loading;
   $('telegram-note').classList.toggle('warn', state.telegramStatus === 'layout-changed');
   if (!$('shortcut-dialog').classList.contains('hidden')) refreshShortcutAvailability();
@@ -631,7 +631,7 @@ function connectorProblem() {
 function renderAttention() {
   const problem = connectorProblem(), u = state.update || {}, update = !!(u.available || u.ready || u.error || state.versions?.hasUpdate);
   $('connector-banner').classList.toggle('hidden', !problem);
-  $('connector-banner-text').textContent = problem ? `${problem}. Agents cannot use this browser until it is back.` : '';
+  $('connector-banner-text').textContent = problem ? `${problem}. Bots cannot use this browser until it is back.` : '';
   const tone = problem ? 'danger' : update ? 'accent' : '', note = problem || (update ? 'update available' : '');
   document.querySelectorAll('.bridge-dot').forEach((dot) => { dot.classList.toggle('hidden', !tone); dot.dataset.tone = tone; });
   for (const id of ['settings-button', 'settings-fallback']) { const label = `Workspace settings${note ? ` · ${note}` : ''}`; $(id).title = label; $(id).setAttribute('aria-label', label); }
@@ -639,7 +639,7 @@ function renderAttention() {
 function renderHandoffNote(tab) {
   const handoff = tab?.handoff, off = handoff?.phase === 'handed_off', review = !!handoff && !off && handoff.phase !== 'reviewed';
   $('handoff-banner').classList.toggle('hidden', !off && !review);
-  $('handoff-text').textContent = off ? `Handed off to the ${hostName(handoff.destinationHost)}. Agents continue there.` : review ? 'Handoff: review this page before an agent continues.' : '';
+  $('handoff-text').textContent = off ? `Handed off to the ${hostName(handoff.destinationHost)}. Bots continue there.` : review ? 'Handoff: review this page before a bot continues.' : '';
 }
 // The "…" menu hides Record and Downloads, so it wears a dot while either is running.
 function renderToolbarAttention() {
@@ -653,7 +653,7 @@ function renderUpdate() {
   const note = $('update-note'), u = state.update || {};
   const label = u.busy || state.updateAll?.busy ? 'Updating…' : u.error ? 'Update failed' : u.ready ? 'Restart to update' : u.available || state.versions?.hasUpdate ? 'Update' : '';
   note.classList.toggle('hidden', !label); note.textContent = label; note.disabled = !!(u.busy || state.updateAll?.busy);
-  note.title = u.busy ? 'Updating…' : u.error ? 'Update failed. Open the download page.' : u.ready ? `Restart to finish updating to v${u.available}` : u.available ? `Update to v${u.available}` : 'Updates are available. Review them before anything runs.';
+  note.title = u.busy ? 'Updating…' : u.error ? 'Update failed. Open the download page.' : u.ready ? `Restart to finish updating to ${u.available}` : u.available ? `Update to ${u.available}` : 'Updates are available. Review them before anything runs.';
   note.onclick = () => { if (u.error) command('open-download-page'); else if (u.available || u.ready) { updatePopupPinned = true; renderUpdatePopup(); } else openUpdateAll(); };
   renderUpdatePopup();
   renderVersions();
@@ -662,7 +662,7 @@ function renderUpdate() {
   $('bundle-banner-text').textContent = state.bundleWarning || '';
   $('bundle-banner-dismiss').onclick = () => command('dismiss-bundle-warning');
   if (u.justUpdatedFrom) {
-    toast(`Updated to v${state.version}.${u.vmRetry?.show ? ' A VM update did not finish: use Retry above, or send your agent the update prompt from Settings → Agent setup.' : ''}${state.platform === 'darwin' ? ' If your agent can no longer use this Mac, turn Alan’s Workspace (listed as alans-way-localapp) off and on again in System Settings → Privacy & Security → Accessibility.' : ''}`);
+    toast(`Updated to ${state.version}.${u.vmRetry?.show ? ' A VM update did not finish: use Retry above, or send your bot the update prompt from Settings → Agent setup.' : ''}${state.platform === 'darwin' ? ' If your bot can no longer use this Mac, turn Alan’s Workspace off and on again in System Settings → Privacy & Security → Accessibility.' : ''}`);
     command('dismiss-updated');
   }
 }
@@ -677,7 +677,7 @@ function renderUpdatePopup() {
   scheduleLayout();
   if (!show) { updatePopupPinned = false; return; }
   $('update-popup-title').textContent = u.busy ? 'Updating' : 'Update available';
-  $('update-popup-copy').textContent = u.busy ? 'Your VMs update first, then this app.' : `Alan’s Workspace v${u.available} is ready. You have v${state.version}.`;
+  $('update-popup-copy').textContent = u.busy ? 'Your VMs update first, then this app.' : `Alan’s Workspace ${u.available} is ready. You have ${state.version}.`;
   const progress = $('update-progress'); progress.replaceChildren();
   const single = (u.vms || []).length === 1;
   for (const vm of u.vms || []) {
@@ -747,7 +747,7 @@ function renderVmBanner() {
   const banner = $('vm-banner');
   banner.classList.toggle('hidden', !retry.show);
   if (!retry.show) return;
-  $('vm-banner-text').textContent = u.vmRetrying ? 'Updating your VM…' : retry.version ? `Your VM is on v${retry.version}.` : 'Your VM is not up to date.';
+  $('vm-banner-text').textContent = u.vmRetrying ? 'Updating your VM…' : retry.version ? `Your VM is on ${retry.version}.` : 'Your VM is not up to date.';
   $('vm-banner-retry').disabled = !!(u.vmRetrying || u.busy);
 }
 let onboardingStep = 1, onboardingSignature = '', homeWasVisible = false;
@@ -814,7 +814,7 @@ function renderOnboarding(show) {
         button('Move to Applications', 'secondary-button', () => command('move-to-applications')));
       card.append(move);
     }
-    const claimWrap = element('div', 'field'), claimLabel = element('label', '', 'Have a claim code from openalan.com?');
+    const claimWrap = element('div', 'field'), claimLabel = element('label', '', 'Claim code');
     claimLabel.htmlFor = 'ob-claim-code';
     claimInput = element('input');
     claimInput.id = 'ob-claim-code'; claimInput.placeholder = 'Paste your claim code or link'; claimInput.autocomplete = 'off';
@@ -830,12 +830,12 @@ function renderOnboarding(show) {
     card.append(element('h2', '', 'Give your agent this prompt'));
     const box = element('textarea', 'onboarding-prompt'); box.readOnly = true; box.rows = 7; box.setAttribute('aria-label', 'Setup prompt for your agent');
     command('agent-prompt', { botId: state.selectedBotId, copy: false }).then((text) => { if (typeof text === 'string') box.value = text; });
-    card.append(box, element('p', 'settings-note', 'Paste it into the chat with your Hermes bot on the left. It tells your bot to use the installed Open Alan setup skill.'));
+    card.append(box, element('p', 'settings-note', 'Paste it into the chat on the left. It tells your agent to use the installed Open Alan setup skill.'));
     const help = button('No Hermes agent yet? Start here ↗', 'link-button', () => command('create-tab', { url: 'https://github.com/NousResearch/hermes-agent' }));
     card.append(help);
     actions.append(button('Back', 'secondary-button', () => go(1)),
       button('Next', 'secondary-button', () => go(3)),
-      button('Copy prompt', 'primary-button', async () => { if (typeof await command('agent-prompt', { botId: state.selectedBotId }) === 'string') toast('Prompt copied. Paste it to your Hermes bot.'); }));
+      button('Copy prompt', 'primary-button', async () => { if (typeof await command('agent-prompt', { botId: state.selectedBotId }) === 'string') toast('Prompt copied. Paste it into the chat.'); }));
   } else {
     card.append(element('h2', '', 'Finish the connection'),
       element('p', 'settings-note', `Your agent will send you one command. ${windows ? 'Open PowerShell as Administrator' : 'Open Terminal'}, paste it, and send back what it prints. Your agent then tells you the two addresses below.`),
@@ -1316,7 +1316,7 @@ function showCookieSettings(body) {
 }
 function showMacPermissions(body) {
   command('request-screen-permission');
-  body.append(element('p', 'settings-note', 'In System Settings, the app is listed as alans-way-localapp.'));
+  body.append(element('p', 'settings-note', 'In System Settings, look for Alan’s Workspace.'));
   const rows = [['accessibility', 'Accessibility'], ['screen', 'Screen Recording']].map(([pane, label]) => {
     const row = element('div', 'setting-row'), status = element('span', '', `${label}: checking…`), open = element('button', 'secondary-button', 'Open settings');
     open.setAttribute('aria-label', `Open ${label} settings`);
@@ -1334,7 +1334,7 @@ function showMacPermissions(body) {
     const reply = await runSettingsAction(retry, message, () => api.command('mac-permissions'), 'Checking permission status…');
     for (const { pane, label, status } of rows) {
       const value = reply.ok && reply.result ? reply.result[pane] : null;
-      status.textContent = `${label}: ${value === true || value === 'granted' ? 'on' : value === false || value === 'denied' ? 'off' : 'unavailable'}`;
+      status.textContent = `${label}: ${value === true || value === 'granted' ? 'On' : value === false || value === 'denied' ? 'Off' : 'Unavailable'}`;
     }
     restartNote.hidden = restart.hidden = !reply.ok || !(reply.result?.restartRequired || reply.result?.screen === 'denied');
   };
@@ -1413,11 +1413,11 @@ const SETTINGS_CATEGORIES = [
   ['connections', 'Connections'], ['support', 'Updates & help'], ['about', 'About'],
 ];
 const SETTINGS_SECTIONS = [
-  { id: 'keyboard', category: 'general', title: 'Keyboard shortcuts', description: 'Find the keys for moving between agents, browser tabs and dialogs.', words: 'keyboard navigation keys guide shortcuts search', mount(body) { const button = element('button', 'secondary-button', 'Keyboard shortcuts'); button.id = 'settings-shortcuts'; button.onclick = showShortcuts; body.append(button); } },
-  { id: 'chat-surface', category: 'general', title: 'Chat surface', description: `Choose which chat an agent opens on first: Telegram, Hermes Desktop or ${NATIVE_CHAT_LABEL}.`, words: 'telegram hermes desktop webapp chat surface tailscale address sign in compact context summarise idle cache hour minutes unified one chat thread beta', mount: mountChatSurface },
+  { id: 'keyboard', category: 'general', title: 'Keyboard shortcuts', description: 'Find the keys for moving between bots, browser tabs and dialogs.', words: 'keyboard navigation keys guide shortcuts search', mount(body) { const button = element('button', 'secondary-button', 'Keyboard shortcuts'); button.id = 'settings-shortcuts'; button.onclick = showShortcuts; body.append(button); } },
+  { id: 'chat-surface', category: 'general', title: 'Chat surface', description: `Choose which chat bots open first: Telegram, Hermes Desktop or ${NATIVE_CHAT_LABEL}.`, words: 'telegram hermes desktop webapp chat surface tailscale address sign in compact context summarise idle cache hour minutes unified one chat thread beta', mount: mountChatSurface },
   { id: 'tab-behavior', category: 'general', title: 'Links and tab control', description: 'Choose how links from bot chats open and when bots can take back browser tabs.', words: 'automatic takeover auto open links control browser hand back', mount: mountTabBehavior },
   { id: 'bot-appearance', category: 'bots', title: 'Bot appearance', description: 'Choose a marble avatar or import an image for your selected bot.', words: 'avatars image customize appearance eyes', mount(body) { const button = element('button', 'secondary-button', 'Customize bot avatars'); button.onclick = () => openSettingsDetail(() => showAvatarEditor()); body.append(button, element('p', 'settings-note', 'Eyes follow your mouse only while Telegram reports activity.')); } },
-  { id: 'primary-bot', category: 'bots', title: 'Primary bot', description: 'Pin one bot at the top of your sidebar. Without a preference, the overseer bot is used.', words: 'default primary pinned order sidebar', mount: mountPrimaryBot },
+  { id: 'primary-bot', category: 'bots', title: 'Primary bot', description: 'Pin one bot at the top of your sidebar.', words: 'default primary pinned order sidebar', mount: mountPrimaryBot },
   { id: 'bot-visibility', category: 'bots', title: 'Bot visibility', description: 'Choose which Telegram bots appear in your sidebar. Changes save immediately.', words: 'agents show hide hidden bots visibility sidebar telegram sync', mount: mountBotVisibility },
   { id: 'extensions', category: 'browser', title: 'Browser extensions', description: 'Manage installed extensions, toolbar pins and password managers.', words: 'chrome web store add unpacked sign in passwords passkeys extension', mount(body) { const button = element('button', 'secondary-button', 'Manage browser extensions'); button.onclick = () => openSettingsDetail(showExtensions); body.append(button); } },
   { id: 'site-permissions', category: 'browser', title: 'Site permissions', description: 'Manage location, camera, microphone, notifications and clipboard access for websites. These choices apply to browser sites, separately from computer permissions.', words: 'browser permission precise approximate general area privacy allow block reset', mount: showSitePermissionSettings },
@@ -1428,7 +1428,7 @@ const SETTINGS_SECTIONS = [
   { id: 'browser-connector', category: 'connections', title: 'This computer', description: 'Browser tabs and logins stay here.', words: 'browser connector local api pair connection token app data copy open details', mount: mountBrowserConnector },
   { id: 'agent-setup', category: 'connections', title: 'Agent machine', description: 'Your existing Hermes machine.', words: 'agent setup remote connection cloud setup server hermes ssh address gateway tailscale wizard connect migrate manual command update prompt copy save addresses run bot', mount: mountAgentSetup },
   { id: 'remote-desktop', category: 'connections', title: 'Remote desktop · Optional', description: 'Viewer only, separate from agent setup.', words: 'remote connection desktop vps vm novnc vnc tailscale watch macos linux viewer address save computer runs platform', mount: mountRemoteConnection },
-  { id: 'updates', category: 'support', title: 'Updates', description: 'Choose Stable or Nightly and review version and update status for this app, Hermes and the agent plugin.', words: 'update status versions check refresh restart available errors hermes plugin release channel stable nightly', mount: mountSettingsUpdates },
+  { id: 'updates', category: 'support', title: 'Updates', description: 'Choose Stable or Nightly and review version and update status for this app, Hermes and the Open Alan plugin.', words: 'update status versions check refresh restart available errors hermes plugin release channel stable nightly', mount: mountSettingsUpdates },
   { id: 'about', category: 'about', title: 'Alan’s Workspace', description: 'Versions, release channel and the browser connector.', words: 'about version versions release notes build production dev channel hermes plugin connector status ready update shortcuts', mount: mountAbout },
   { id: 'diagnostics', category: 'support', title: 'Diagnostics and help', description: 'Check this computer, your connection and the server. Copy a report or get help from the team.', words: 'diagnostics support help setup check troubleshoot error report discord', mount: mountSettingsDiagnostics },
 ];
@@ -1791,7 +1791,7 @@ function mountChatSurface(body) {
   for (const [value, label] of [['telegram', 'Telegram'], ['hermes-desktop', 'Hermes Desktop'], ['native', NATIVE_CHAT_LABEL]]) { const option = element('option', '', label); option.value = value; surface.append(option); }
   row.append(element('span', '', 'Default chat surface'), surface); body.append(row);
   if (NATIVE_CHAT_BETA) body.append(element('p', 'settings-note', `${NATIVE_CHAT_BETA}: Telegram and Hermes Desktop are the stable chat surfaces.`));
-  body.append(element('p', 'settings-note', `Each agent remembers the chat you last opened for it in the agent list, under Telegram, Hermes or ${NATIVE_CHAT_LABEL}. This sets the one it opens on until you pick. Switching keeps every chat open in the background.`));
+  body.append(element('p', 'settings-note', `Each bot remembers the chat you last opened in the bot list. The default is used only until you choose a chat. Switching keeps every chat open in the background.`));
   const unified = settingsToggle(body, 'settings-unified-thread', 'One chat thread per bot (beta)', 'unifiedThread');
   body.append(element('p', 'settings-note', 'Show Telegram, Hermes Desktop and native chat messages together.'));
   const surfaceStatus = settingsStatus(body);
@@ -1815,7 +1815,7 @@ function mountChatSurface(body) {
   };
   signOut.onclick = () => runSettingsAction(signOut, signInStatus, () => api.command('webapp-sign-out'), 'Signing out…', 'Signed out. The saved password is gone from this computer.');
   const status = element('p', 'connection-state'); status.id = 'settings-webapp-status'; body.append(status);
-  const signInNote = element('p', 'settings-note', 'On your Hermes server, run scripts/webapp-signin.sh from alans-way as the user that runs Hermes. It prints the address to enter here and writes the username and password to webapp-signin.txt on the server, never to the screen.');
+  const signInNote = element('p', 'settings-note', 'On your Hermes server, run the Open Alan plugin’s scripts/webapp-signin.sh as the user that runs Hermes. It prints the address to enter here and writes the username and password to webapp-signin.txt on the server, never to the screen.');
   const linkNote = element('p', 'settings-note', 'This server opens with a one-use link that Workspace fetches over SSH, so no username or password is needed.'); linkNote.id = 'settings-webapp-link-note';
   body.append(signInNote, linkNote);
   body.append(element('h4', 'settings-subheading', NATIVE_CHAT_LABEL));
@@ -1838,7 +1838,7 @@ function mountChatSurface(body) {
     button.onclick = async () => { const reply = await runSettingsAction(button, importStatus, () => api.command('native-import-key', { name }), 'Importing…'); if (reply.ok) { importStatus.textContent = reply.result.detail; nativeTest.click(); } };
     return button;
   };
-  body.append(element('p', 'settings-note', "It talks to the Hermes API server (API_SERVER_ENABLED=true and API_SERVER_KEY in the profile's .env). Use http://127.0.0.1:8642 through an SSH tunnel, or the https address Tailscale Serve gives port 8642."));
+  body.append(element('p', 'settings-note', "It talks to the Hermes API server (API_SERVER_ENABLED=true and API_SERVER_KEY in the profile's .env). Use http://127.0.0.1:8642 when your SSH connection maps that port to this computer, or the https address Tailscale Serve gives port 8642."));
   const compact = settingsToggle(body, 'settings-native-compact', 'Compact long or idle chats before sending', 'compactBeforeSend');
   body.append(element('p', 'settings-note', 'When a conversation is nearly full, or has been idle long enough that Hermes has forgotten its cached context, Alan’s native chat asks Hermes to summarise it first. You can turn that off for one message from the note above the message box.'));
   const ttlRow = element('div', 'setting-row'), ttl = element('select'); ttl.id = 'settings-native-cache-ttl'; ttl.setAttribute('aria-label', 'Treat a chat as idle after');
@@ -1881,25 +1881,25 @@ function mountTabBehavior(body) {
   const detail = element('details', 'settings-details'); detail.append(element('summary', '', 'How tab control works'));
   detail.append(element('p', 'settings-note', 'Links open local tabs assigned to the bot, so both of you can see them. If this computer is unreachable, the bot opens its own copy on the remote desktop.'));
   detail.append(element('p', 'settings-note', 'Automatic takeover lets a bot take back a tab after you pause for 3 seconds. Take back keeps bots off it for a minute. A tab handed to you, or one you are recording, stays yours. With automatic takeover off, taking control blocks new agent actions on that tab. Remote desktop control uses the existing shared desktop and does not pause your bots.'));
-  detail.append(element('p', 'settings-note', 'When this computer sleeps, or you press Move, a bot’s page continues on the VM. With sign-ins carried, the page’s own cookies go too (including session cookies), so the VM stays signed in. Passwords, site storage (localStorage, IndexedDB), partitioned cookies and the page’s memory never move. Cookies only travel over SSH to a VM on your Tailscale network; any other address gets the page without sign-ins.'));
+  detail.append(element('p', 'settings-note', 'When this computer sleeps, or you press Move, a bot’s page continues on the VM. If sign-ins are carried, the page’s cookies go too, so it stays signed in. Passwords, other site data and the page’s memory never move. Cookies travel only over SSH to a VM on your Tailscale network; anywhere else gets the page without sign-ins.'));
   body.append(detail); return () => { links(); takeover(); signIns(); };
 }
 function mountPrimaryBot(body) {
-  const field = element('div', 'field'), label = element('label', '', 'Primary bot'), select = element('select'); select.id = 'primary-bot'; label.htmlFor = select.id; field.append(label, select); body.append(field);
+  const field = element('div', 'field'), label = element('label', '', 'Bot to pin'), select = element('select'); select.id = 'primary-bot'; label.htmlFor = select.id; field.append(label, select); body.append(field);
   const status = settingsStatus(body); let signature;
   const refresh = () => {
     const next = JSON.stringify(state.bots.map(bot => [bot.id, bot.name, bot.username]));
     if (signature !== next) {
-      signature = next; select.replaceChildren(); const none = element('option', '', 'None (use the overseer bot)'); none.value = ''; select.append(none);
+      signature = next; select.replaceChildren(); const none = element('option', '', 'None (choose automatically)'); none.value = ''; select.append(none);
       for (const bot of state.bots) { const option = element('option', '', `${bot.name}${bot.username ? ` @${bot.username}` : ''}`); option.value = bot.id; select.append(option); }
     }
     select.value = state.primaryBotPref || '';
   };
-  select.onchange = async () => { await runSettingsAction(select, status, () => api.command('settings', { primaryBotId: select.value }), 'Saving…', 'Primary bot saved.'); refresh(); };
+  select.onchange = async () => { await runSettingsAction(select, status, () => api.command('settings', { primaryBotId: select.value }), 'Saving…', 'Pinned bot saved.'); refresh(); };
   refresh(); return refresh;
 }
 function mountBotVisibility(body) {
-  body.append(element('p', 'settings-note', 'Hiding a bot changes only this app. Its Telegram chat, messages and Hermes agent stay available. Drag visible bots in the sidebar to sort them.'));
+  body.append(element('p', 'settings-note', 'Hiding a bot changes only this app. Its Telegram chat, messages and Hermes setup stay available. Drag visible bots in the sidebar to sort them.'));
   const list = element('div', 'settings-bots'); list.id = 'settings-bots'; body.append(list); renderSettingsBots();
   const sync = settingsAction(body, 'Sync Telegram bots', 'sync-telegram', {}, { busy: 'Reading Telegram’s bot chat list…', success: 'Bot list refreshed.' }); sync.id = 'settings-sync-bots';
   body.append(element('p', 'settings-note', 'Newly opened bot chats appear after Telegram saves them. Your Telegram session and browser logins stay on this computer.'));
@@ -1928,7 +1928,7 @@ function mountRemoteConnection(body) {
   os.onchange = async () => { await runSettingsAction(os, status, () => api.command('settings', { remotePlatform: os.value }), 'Saving…', 'Saved.'); os.value = state.remotePlatform || 'linux'; };
   return () => {
     advanced.reveal(); save.refreshDraft(); os.value = state.remotePlatform || 'linux';
-    connection.textContent = (state.savedRemoteUrl ?? state.remoteUrl) ? `Viewer address saved · ${state.remoteStatus || 'not connected'}.` : 'No viewer address saved.';
+    connection.textContent = (state.savedRemoteUrl ?? state.remoteUrl) ? `Viewer address saved · ${state.remoteStatus || 'Not connected'}.` : 'No viewer address saved.';
   };
 }
 function mountBrowserConnector(body) {
@@ -1940,7 +1940,7 @@ function mountBrowserConnector(body) {
   return () => { advanced.reveal(); status.textContent = state.api.ready ? 'Local browser connector available · Agent access not checked.' : state.api.error || 'Local browser connector is starting…'; };
 }
 function mountAgentSetup(body) {
-  const review = element('div', 'setting-row connection-bot'), label = element('label', '', 'Bot to set up'), botSelect = element('select');
+  const review = element('div', 'setting-row connection-bot'), label = element('label', '', 'Agent to set up'), botSelect = element('select');
   botSelect.id = 'settings-setup-bot'; label.htmlFor = botSelect.id; review.append(label, botSelect); body.append(review);
   let reviewedBotId = state.selectedBotId || state.bots[0]?.id || '', selectedSource = state.selectedBotId, botSignature, scope, epoch = 0, checked = false;
   const bot = () => state.bots.find(item => item.id === reviewedBotId);
@@ -1955,11 +1955,11 @@ function mountAgentSetup(body) {
   const advanced = settingsConnectionDetails(body, 'settings-agent-details', 'Addresses and manual setup', /ssh|address|manual|command|update|wizard|cloud|gateway|tailscale/i);
   advanced.content.append(element('p', 'settings-note', 'Follow the agent’s restart instructions. Its final report should include installed revisions, checks, warnings and unfinished steps. Enter its verified server and computer SSH addresses, Save addresses, then Check saved path (SSH only). Follow its browser task to verify setup.'));
   const vps = settingsField(advanced.content, 'vps-ssh-host', 'Agent machine SSH address', state.vpsBrowser?.sshHost, 'you@100.x.y.z');
-  const broker = settingsField(advanced.content, 'vps-broker-ssh-host', 'Browser broker SSH address (after separate OS user is provisioned)', state.vpsBrowser?.brokerSshHost, 'broker@100.x.y.z');
-  advanced.content.append(element('p', 'settings-note', 'An empty broker address keeps the existing legacy shared login; it does not isolate bots. Provision a separate broker account before selecting it. A selected broker never falls back to the agent login.'));
+  const broker = settingsField(advanced.content, 'vps-broker-ssh-host', 'Separate browser account SSH address', state.vpsBrowser?.brokerSshHost, 'browser@100.x.y.z');
+  advanced.content.append(element('p', 'settings-note', 'Leave this empty to keep the older shared login, which does not isolate bots. Fill it in only after a separate browser account is set up; the app will not fall back to the agent login.'));
   const local = settingsField(advanced.content, 'mac-ssh-host', 'This computer’s SSH address', state.macSshHost, 'you@100.x.y.z');
   advanced.content.append(element('p', 'settings-note', 'Tailscale IP addresses always work: run tailscale ip -4 on each machine and enter the 100.x.y.z answer as user@100.x.y.z.'));
-  advanced.content.append(element('p', 'settings-note', 'Use this computer’s address as reached from the trusted broker. Agent accounts must not have shell access to the human account. These addresses are shared by your bots; setup instructions are specific to the bot selected above.'));
+  advanced.content.append(element('p', 'settings-note', 'Use this computer’s address as the browser account reaches it. Agent accounts must not have shell access to the human account. These addresses are shared by your agents; setup instructions are specific to the agent selected above.'));
   const save = settingsSaveFields(advanced.content, 'Save addresses', [local, vps, broker], () => ({ macSshHost: local.value.trim(), vpsBrowser: { ...state.vpsBrowser, sshHost: vps.value.trim(), brokerSshHost: broker.value.trim() } }), { success: 'Addresses saved. Check the saved path next.', draftScope: () => ['agent', reviewedBotId, state.hostLabel], saved: () => [state.macSshHost || '', state.vpsBrowser?.sshHost || '', state.vpsBrowser?.brokerSshHost || ''] }); save.id = 'settings-save-addresses';
   appendServerSetup(advanced.content, () => {
     if (local.value.trim() !== (state.macSshHost || '') || vps.value.trim() !== (state.vpsBrowser?.sshHost || ''))
@@ -1969,25 +1969,25 @@ function mountAgentSetup(body) {
   const test = element('button', 'primary-button', 'Check saved path'); test.id = 'settings-test-path'; actions.prepend(test); const result = settingsStatus(actions); result.classList.add('connection-check-status');
   const invalidate = () => {
     epoch++; checked = false;
-    if (result.textContent) { result.classList.remove('error'); result.textContent = 'Addresses or bot changed. Check the saved path again.'; }
+    if (result.textContent) { result.classList.remove('error'); result.textContent = 'Addresses or agent changed. Check the saved path again.'; }
   };
   for (const input of [local, vps, broker]) for (const event of ['input', 'change']) input.addEventListener(event, () => { invalidate(); refresh(); });
   const copy = async (button, status, name, kind) => {
     const id = reviewedBotId, target = botName(), started = epoch;
     const reply = await runSettingsAction(button, status, () => {
-      if (!bot()) throw Error('Choose a bot to prepare its setup instructions.');
+      if (!bot()) throw Error('Choose an agent to prepare its setup instructions.');
       if (local.value.trim() !== (state.macSshHost || '') || vps.value.trim() !== (state.vpsBrowser?.sshHost || '')) throw Error('Save address changes before copying instructions.');
       return api.command(name, { botId: id, ...(kind ? { kind } : {}) });
     }, 'Preparing instructions…');
     if (reply.ok) status.textContent = started !== epoch || id !== reviewedBotId
-      ? `Instructions copied for ${target}. Bot or addresses changed; copy again for the current selection.`
-      : name === 'agent-setup' ? `Review notes copied for ${target}. Read them before guided setup; use Copy setup prompt in that bot’s Hermes chat to begin.`
-        : `${kind === 'update' ? 'Update' : 'Setup'} prompt copied for ${target}. Paste in that bot’s Hermes chat.`;
+      ? `Instructions copied for ${target}. Agent or addresses changed; copy again for the current selection.`
+      : name === 'agent-setup' ? `Review notes copied for ${target}. Read them before guided setup; use Copy setup prompt in that agent’s Hermes chat to begin.`
+        : `${kind === 'update' ? 'Update' : 'Setup'} prompt copied for ${target}. Paste in that agent’s Hermes chat.`;
     if (reply.ok && name === 'agent-setup') revealSettingsFeedback(button, status);
   };
   prompt.onclick = () => copy(prompt, promptStatus, 'agent-prompt');
   const manual = element('div'); advanced.content.append(manual);
-  manual.append(element('p', 'settings-note', 'Review setup before running commands. These notes list this bot, saved addresses, required revision pins and human handoffs. Begin with Copy setup prompt above; the installed plugin skill supplies the procedure. Copying runs no setup or restart.'));
+  manual.append(element('p', 'settings-note', 'Review setup before running commands. These notes list this agent, saved addresses, required revision pins and human handoffs. Begin with Copy setup prompt above; the installed plugin skill supplies the procedure. Copying runs no setup or restart.'));
   const setup = element('button', 'secondary-button', 'Copy setup review notes'); setup.id = 'settings-copy-setup-notes'; manual.append(setup); const setupStatus = settingsStatus(manual); setup.onclick = () => copy(setup, setupStatus, 'agent-setup');
   const update = element('button', 'secondary-button', 'Copy agent update prompt'); manual.append(update); const updateStatus = settingsStatus(manual); update.onclick = () => copy(update, updateStatus, 'agent-prompt', 'update');
   settingsAction(advanced.content, 'Run setup wizard', 'onboarding-open', {}, { done: closeModal });
@@ -1998,12 +1998,12 @@ function mountAgentSetup(body) {
     }
     const started = epoch;
     checked = false; refresh();
-    const reply = await runSettingsAction(test, result, () => api.command('test-agent-path'), 'Checking the saved broker SSH path to this computer…');
+    const reply = await runSettingsAction(test, result, () => api.command('test-agent-path'), 'Checking the saved browser account path to this computer…');
     if (reply.stale || !result.isConnected) return;
-    if (started !== epoch) { result.classList.remove('error'); result.textContent = 'Addresses or bot changed. Check the saved path again.'; return; }
+    if (started !== epoch) { result.classList.remove('error'); result.textContent = 'Addresses or agent changed. Check the saved path again.'; return; }
     if (reply.ok) {
       checked = reply.result?.ok === true;
-      result.textContent = checked ? 'Saved SSH path passed. Hermes authentication and bot setup were not checked.' : reply.result?.detail || 'The path check returned no result. Try again.';
+      result.textContent = checked ? 'Saved SSH path passed. Hermes authentication and agent setup were not checked.' : reply.result?.detail || 'The path check returned no result. Try again.';
       result.classList.toggle('error', !checked); refresh();
     }
   };
@@ -2024,10 +2024,10 @@ function mountAgentSetup(body) {
     const addresses = !!state.vpsBrowser?.sshHost && !!state.macSshHost;
     test.hidden = !addresses; prompt.disabled = setup.disabled = !bot();
     test.className = 'primary-button'; prompt.className = addresses ? 'secondary-button' : 'primary-button';
-    summary.textContent = checked ? 'SSH path checked · Hermes setup unverified.' : addresses ? 'Addresses saved · Path not checked.' : state.vpsBrowser?.sshHost ? 'Agent address saved · Add this computer’s address to check the path.' : 'No agent address saved · Start with your bot.';
+    summary.textContent = checked ? 'SSH path checked · Hermes setup unverified.' : addresses ? 'Addresses saved · Path not checked.' : state.vpsBrowser?.sshHost ? 'Agent address saved · Add this computer’s address to check the path.' : 'No agent address saved · Start with your agent.';
     if (state.vpsBrowser?.sshHost) summary.append(element('span', 'connection-target', `${state.vpsBrowser.sshHost}${state.macSshHost ? ` → ${state.macSshHost}` : ''}`));
     destinationText.textContent = !bot() ? 'Open a bot in Telegram, then return here to prepare its instructions.'
-      : `Paste in ${botName()}’s Hermes chat: follow openalan.com/agent-prompt to set up the Open Alan Plugin, preserving Hermes. Expect approval steps and a report: checks, warnings and unfinished work.`;
+      : `Paste in ${botName()}’s Hermes chat: follow openalan.com/agent-prompt to set up the Open Alan plugin, preserving Hermes. Expect approval steps and a report: checks, warnings and unfinished work.`;
     continuation.hidden = !bot();
     error.textContent = state.vpsBrowserError || '';
     cloud.textContent = state.cloud?.error || (state.cloud?.step === 'done' ? 'Cloud wizard completed. Use the path check to check the saved SSH route.' : state.cloud?.step ? 'Cloud setup is in progress. Continue in the setup wizard.' : 'The setup wizard also supports cloud setup and your own server.');
@@ -2050,7 +2050,7 @@ function mountSettingsUpdates(body) {
   return () => {
     const v = state.versions || {}, u = state.update || {}, run = state.updateAll || {};
     channel.value = state.releaseChannel || 'stable';
-    current.textContent = `Current channel: ${state.activeReleaseChannel === 'nightly' ? 'Nightly (less tested)' : 'Stable'} · Installed v${state.version}${state.releaseChannel !== state.activeReleaseChannel ? ' · Restart required to apply selected channel' : ''}`;
+    current.textContent = `Current channel: ${state.activeReleaseChannel === 'nightly' ? 'Nightly (less tested)' : 'Stable'} · Installed ${state.version}${state.releaseChannel !== state.activeReleaseChannel ? ' · Restart required to apply selected channel' : ''}`;
     summary.textContent = run.busy || u.busy ? 'Updating…' : u.ready ? 'Restart is ready to finish the app update.' : v.hasUpdate || u.available ? 'Updates are available.' : v.tooltip ? 'No available updates reported.' : 'Version status has not been checked yet.';
     versions.textContent = v.tooltip || v.text || `Alan’s Workspace ${state.version || ''}`;
     error.textContent = u.error || run.summary || ''; error.classList.toggle('error', !!u.error);
@@ -2065,7 +2065,7 @@ function mountAbout(body) {
   body.append(actions);
   return () => {
     const components = state.versions?.components || [], app = components.find(row => row.id === 'app');
-    const rows = [['Alan’s Workspace', [`v${state.version}`, app?.status].filter(Boolean).join(' · ')]];
+    const rows = [['Alan’s Workspace', [state.version, app?.status].filter(Boolean).join(' · ')]];
     const b = state.buildBadge; if (b) rows.push(['Release channel', b.text, b.tone, b.title]);
     for (const row of components) if (row.id !== 'app' && (row.id !== 'host' || row.version)) rows.push([row.name, [row.version, row.status].filter(Boolean).join(' · ') || row.status]);
     const connector = state.api.ready ? 'Ready' : state.api.error ? 'Unavailable' : 'Starting…';
@@ -2096,7 +2096,7 @@ function showAddBot() {
   openModal('Open a Telegram bot');
   const form = element('form'), field = element('div', 'field'), label = element('label', '', 'Bot username'); label.htmlFor = 'bot-username';
   const input = element('input'); input.id = 'bot-username'; input.placeholder = '@your_agent_bot'; input.autocomplete = 'off';
-  field.append(label, input, element('p', '', 'The chat opens in Telegram. Only verified bot accounts are added to your agent list.'));
+  field.append(label, input, element('p', '', 'The chat opens in Telegram. Only verified bot accounts are added to your bot list.'));
   const submit = element('button', 'primary-button', 'Open bot'); submit.type = 'submit';
   const error = element('p', 'settings-note'); error.setAttribute('role', 'alert');
   form.append(field, error, submit); form.onsubmit = async (event) => {
@@ -2289,7 +2289,7 @@ $('handoff-button').onclick = async () => {
     const record = await command('handoff', back
       ? { id: back, destination: 'mac', includeDrafts: true }
       : { id: tab.id, destination: 'vps', includeDrafts: true });
-    if (record) toast(`${back ? `Moved back to your ${thisComputer()}` : `Moved to the ${remoteName()}`}${record.signIns ? ` with ${record.signIns} sign-in cookie${record.signIns === 1 ? '' : 's'}` : record.signInsCarried ? '' : ', without sign-ins'}.${record.verification && record.verification !== 'ready' ? ' Review the page before the agent continues.' : ''}`);
+    if (record) toast(`${back ? `Moved back to your ${thisComputer()}` : `Moved to the ${remoteName()}`}${record.signIns ? ` with ${record.signIns} sign-in cookie${record.signIns === 1 ? '' : 's'}` : record.signInsCarried ? '' : ', without sign-ins'}.${record.verification && record.verification !== 'ready' ? ' Review the page before the bot continues.' : ''}`);
   } finally { handoffBusy = false; render(state); }
 };
 $('ask-bot').onclick = () => command('share-page');

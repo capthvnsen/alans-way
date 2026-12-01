@@ -11,9 +11,9 @@ The source is MIT licensed. The built app includes one GPL-3.0 component, so the
 You need what the first screen asks for:
 
 > **Before you start**<br>
-> You need one of these before setup can connect this computer.<br>
+> Choose one way to connect this computer.<br>
 > Your own Hermes server: a computer already running Hermes that you can reach over SSH at its Tailscale IP address. Read the setup steps · Use my own server<br>
-> A claim code from openalan.com for a hosted bot. Paste a claim code
+> A hosted bot from openalan.com. Paste a claim code
 
 For the own-server path, that means:
 
@@ -147,7 +147,7 @@ The manual path expects your bot to send one command for you to run locally and 
 A successful SSH path check in **Settings → Connections** can say:
 
 ```text
-Saved SSH path passed. Hermes authentication and bot setup were not checked.
+Saved SSH path passed. Hermes authentication and agent setup were not checked.
 ```
 
 That message is narrower than a full **Check setup** run.

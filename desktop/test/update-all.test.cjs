@@ -127,7 +127,7 @@ test('the bar text is compact, says where Hermes runs, and the tooltip carries t
   assert.equal(v.text, 'Alan’s Workspace 0.21.5 · Hermes 0.21.6 (server) · Plugin 0.21.0');
   assert.equal(v.hasUpdate, true);
   assert.equal(v.tooltip, ['Alan’s Workspace 0.21.5', 'Hermes 0.21.6 on the server · 0.21.7 available',
-    'alans-way (default) 0.21.0 · 0.21.1 on GitHub', 'Browser host 0.21.4 on the server · 0.21.5 goes with this app', 'Checked 14:02'].join('\n'));
+    'Open Alan plugin (default) 0.21.0 · 0.21.1 on GitHub', 'Browser host 0.21.4 on the server · 0.21.5 goes with this app', 'Checked 14:02'].join('\n'));
   const local = describeVersions({ app: '0.21.5', cache: { ...cache, where: 'local', hermesUpdate: false, pluginLatest: '0.21.0' }, formatTime: () => 't' });
   assert.equal(local.text, 'Alan’s Workspace 0.21.5 · Hermes 0.21.6 (local) · Plugin 0.21.0');
   assert.equal(local.hasUpdate, false);
@@ -416,7 +416,7 @@ test('missing or partial version evidence never proves a concrete target was rea
 });
 
 test('a warning continues the remaining steps and retains every per-plugin detail in the log', async () => {
-  const detail = 'Plugin alans-way (default) is current: catalog pin; Plugin alans-way (work) update skipped: local changes';
+  const detail = 'Open Alan plugin (default) is current: catalog pin; Open Alan plugin (profile work) update skipped: local changes';
   const rows = await runSteps(STEPS.slice(1), async (step) => step.id === 'plugin'
     ? { ok: true, version: step.from, detail } : { ok: true, version: step.to });
   assert.deepEqual(rows.map((r) => r.state), ['warn', 'done', 'done']);
@@ -434,12 +434,12 @@ test('the plugin step checks every profile and includes statuses, errors and res
     ] };
     const rows = await runSteps([step], async () => pluginStepResult(result, step));
     assert.equal(rows[0].state, 'warn');
-    assert.match(runLogText(rows), /alans-way \(work\).*fixture reason/);
+    assert.match(runLogText(rows), /Open Alan plugin \(profile work\).*fixture reason/);
     assert.match(runLogText(rows), /0\.21\.5/);
   }
   const missing = await runSteps([step], async () => pluginStepResult({ ok: true, plugins: [] }, step));
   assert.equal(missing[0].state, 'warn');
-  assert.match(runLogText(missing), /No alans-way plugin was visited/);
+  assert.match(runLogText(missing), /No Open Alan plugin was visited/);
   const restart = await runSteps([step], async () => pluginStepResult({ ok: true, gatewayRestarted: false, plugins: [
     { name: 'alans-way', before: '0.7.0', after: '0.21.5', status: 'updated' },
   ] }, step));
@@ -470,7 +470,7 @@ test('every managed companion and profile needs target evidence on all surfaces'
     ] }, step));
     assert.equal(rows[0].state, 'warn');
     for (const text of [rows[0].warningText, summarizeRun(rows), runLogText(rows), reportText(rows)]) {
-      assert.match(text, /alans-way-computer \(work\).*catalog pin/);
+      assert.match(text, /Open Alan plugin for computer use \(profile work\).*catalog pin/);
     }
   }
 });

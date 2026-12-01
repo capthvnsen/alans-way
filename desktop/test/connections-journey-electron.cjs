@@ -191,7 +191,7 @@ app.whenReady().then(async () => {
     let release, entered = false; seams.set('test-agent-path', () => { entered = true; return new Promise(resolve => { release = resolve; }); });
     await click('#settings-test-path'); await wait(() => entered); await call('open-bot', { id: bots[1].id }); await frame();
     release({ ok: true, detail: 'HELD_OLD_BOT_SUCCESS' }); await idle('#settings-test-path');
-    assert.equal(await js('document.getElementById("settings-setup-bot").value'), bots[1].id); assert.match(await js('document.querySelector("[data-settings-section=agent-setup] .connection-check-status").textContent'), /bot changed/);
+    assert.equal(await js('document.getElementById("settings-setup-bot").value'), bots[1].id); assert.match(await js('document.querySelector("[data-settings-section=agent-setup] .connection-check-status").textContent'), /agent changed/);
     entered = false; await click('#settings-test-path'); await wait(() => entered); await click('#modal-close'); await open();
     release({ ok: true, detail: 'HELD_OLD_SESSION_SUCCESS' }); await frame(); assert.doesNotMatch(await js('document.getElementById("settings-content").innerText'), /passed|HELD_OLD/); await shot('bot-and-session-stale');
   });

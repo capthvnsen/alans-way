@@ -13,6 +13,10 @@ const NAMES = { hermes: 'Hermes', plugin: 'Open Alan plugin', host: 'Browser hos
 // uses names without the curly apostrophe.
 const SHORT = { hermes: 'Hermes', plugin: 'plugin', host: 'browser host', app: 'app' };
 
+const PLUGIN_DISPLAY_NAMES = { 'alans-way': 'Open Alan plugin', 'alans-way-computer': 'Open Alan plugin for computer use' };
+const pluginName = (name) => PLUGIN_DISPLAY_NAMES[name] || name;
+const profileText = (profile) => !profile || profile === 'default' ? 'default' : `profile ${profile}`;
+
 const { normalizeVersion, compareVersions, validVersionToken } = require('./update-version.cjs');
 const isNewer = (a, b) => compareVersions(a, b) === 1;
 
@@ -139,7 +143,7 @@ function describeVersions({ app, appUpdate = '', appLatest = '', cache, formatTi
   if (c.offline) lines.push(`Hermes: offline, ${where} did not answer${c.hermes ? ` (last seen ${c.hermes})` : ''}`);
   else if (c.hermes) lines.push(`Hermes ${c.hermes} on ${where}${c.hermesUpdate ? ` · ${c.hermesLatest || 'an update'} available` : c.hermesUpdate === false ? ' · up to date' : ''}`);
   else if (c.where) lines.push(`Hermes: ${c.hermesUnverified ? 'version unverified' : 'not found'} on ${where}`);
-  if (Array.isArray(c.plugins)) for (const p of c.plugins) lines.push(`${p.name} (${p.profile || 'default'}) ${p.version || p.after || 'version unverified'}${behind('plugin') ? ` · ${c.pluginLatest} on GitHub` : ''}`);
+  if (Array.isArray(c.plugins)) for (const p of c.plugins) lines.push(`${pluginName(p.name)} (${profileText(p.profile)}) ${p.version || p.after || 'version unverified'}${behind('plugin') ? ` · ${c.pluginLatest} on GitHub` : ''}`);
   else if (c.plugin || c.where) lines.push(`Open Alan plugin ${c.plugin || 'version unverified'} · profiles unverified${c.pluginLatest ? ` · ${c.pluginLatest} on GitHub` : ''}`);
   if (c.where === 'server' && c.host) lines.push(`Browser host ${c.host} on the server${behind('host') ? ` · ${behind('host').to} goes with this app` : ''}`);
   lines.push(c.checkedAt ? `Checked ${formatTime(c.checkedAt)}` : 'Not checked yet');
@@ -149,17 +153,17 @@ function describeVersions({ app, appUpdate = '', appLatest = '', cache, formatTi
   const checked = Boolean(c.checkedAt && !c.offline);
   const valid = (v) => compareVersions(v, v) !== null;
   const status = (version, latest, current = compareVersions(version, latest) === 0) =>
-    !valid(version) ? 'version unverified' : current ? 'up to date' : valid(latest) ? `latest ${latest}` : 'latest not checked yet';
+    !valid(version) ? 'version unverified' : current ? 'up to date' : valid(latest) ? `latest ${latest}` : 'latest version not checked';
   const plugins = Array.isArray(c.plugins) ? c.plugins : null;
   const components = [
     { id: 'app', version: app, status: status(app, appLatest || appUpdate) },
     { id: 'hermes', version: c.hermes || '', status: !checked ? 'not checked yet' : c.hermesUnverified ? 'version unverified'
       : !c.hermes ? 'not installed' : status(c.hermes, c.hermesLatest, c.hermesUpdate === false) },
-    { id: 'plugin', version: plugins?.map((p) => `${p.name} (${p.profile || 'default'}) ${p.version || p.after || 'version unverified'}`).join('; ') || c.plugin || '',
+    { id: 'plugin', version: plugins?.map((p) => `${profileText(p.profile)} ${p.version || p.after || 'version unverified'}`).join('; ') || c.plugin || '',
       status: !checked ? 'not checked yet' : !plugins ? 'profiles unverified' : !plugins.length ? 'not installed'
         : plugins.every((p) => p.name && p.profile && valid(p.version || p.after) && compareVersions(p.version || p.after, c.pluginLatest) === 0) ? 'up to date'
           : plugins.some((p) => !p.name || !p.profile || !valid(p.version || p.after)) ? 'version unverified'
-            : valid(c.pluginLatest) ? `latest ${c.pluginLatest}` : 'latest not checked yet' },
+            : valid(c.pluginLatest) ? `latest ${c.pluginLatest}` : 'latest version not checked' },
     { id: 'host', version: c.host || '', status: c.where === 'local' ? 'not required on this computer' : !checked ? 'not checked yet'
       : !c.host ? 'not installed' : status(c.host, stableHostTarget(app, appUpdate, c)) },
   ].map((row) => ({ ...row, name: NAMES[row.id], ...(c.offline && row.id !== 'app' ? { status: 'offline; not checked yet' } : {}) }));
@@ -175,7 +179,7 @@ function pluginStepResult(result, step) {
   const missed = installed.find((p) => compareVersions(p.after, step.to) === null || compareVersions(p.after, step.to) < 0);
   const version = (missed || installed[0])?.after || '';
   const lines = vmPluginLines({ ...result, plugins: installed }, { target: step.to });
-  const detail = lines.length ? lines.map((line) => line.text).join(' ') : 'No alans-way plugin was visited; check its profile, install path and Hermes CLI.';
+  const detail = lines.length ? lines.map((line) => line.text).join(' ') : 'No Open Alan plugin was visited; check its profile, install path and Hermes CLI.';
   return { ok: result?.ok === true, error: result?.error ? `${result.error} ${detail}` : '', version,
     warning: !installed.length || Boolean(missed) || lines.some((line) => line.tone === 'warn'),
     detail };

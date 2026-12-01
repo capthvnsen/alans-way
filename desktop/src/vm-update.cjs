@@ -349,24 +349,27 @@ function pruneVmUpdates(vms, targets) {
 function vmPhaseText(line) {
   const text = String(line || '').toLowerCase();
   if (text.includes('restarting the agent')) return 'Restarting your agent…';
-  if (text.includes('plugin')) return 'Updating agent plugins…';
+  if (text.includes('plugin')) return 'Updating Open Alan plugins…';
   return '';
 }
 
 // One UI line for a plugin result. `qualified` adds the plugin name (and the
 // profile for named profiles) when a VM reports more than one entry.
+const PLUGIN_DISPLAY_NAMES = { 'alans-way': 'Open Alan plugin', 'alans-way-computer': 'Open Alan plugin for computer use' };
+const pluginDisplayName = (name) => PLUGIN_DISPLAY_NAMES[name] || name;
+const pluginSubject = (name, profile) => `${pluginDisplayName(name)} (${profile && profile !== 'default' ? `profile ${profile}` : 'default'})`;
 function pluginStatusText(p, { qualified = false, subject: namedSubject = '' } = {}) {
   const name = String(p?.name || '');
   const profile = String(p?.profile || '');
-  const subject = namedSubject || (qualified ? `Plugin ${profile && profile !== 'default' ? `${name} (${profile})` : name}` : 'Plugin');
+  const subject = namedSubject || (qualified ? pluginSubject(name, profile) : 'Open Alan plugin');
   const cmd = `hermes${profile && profile !== 'default' ? ` -p ${profile}` : ''} plugins update ${name}`;
-  const ver = (v) => `v${String(v || '').replace(/^v/, '')}`;
+  const ver = (v) => String(v || '').replace(/^v/, '');
   switch (p?.status) {
     case 'updated':
       return p.before && p.after && p.before !== p.after
         ? `${subject} updated (${ver(p.before)} to ${ver(p.after)})` : `${subject} updated`;
     case 'current': return `${subject} is current${p.error ? `: ${p.error}` : ''}`;
-    case 'needs_approval': return `${subject} update needs your approval${p.error ? `: ${p.error}` : ''}. On your VM run: ${cmd}`;
+    case 'needs_approval': return `${subject} update needs your approval${p.error ? `: ${p.error}` : ''}. On your server, run: ${cmd}`;
     case 'blocked': return `${subject} update blocked: ${p.error || 'the gateway is running'}`;
     case 'skipped': return `${subject} update skipped: ${p.error || 'local changes'}`;
     default: return `${subject} update failed: ${p.error || 'unknown reason'}`;
@@ -383,7 +386,7 @@ function hermesUpdateDetail(result, label) {
     const valid = compareVersions(result.version, result.version) !== null;
     const movement = compareVersions(result.version, result.before);
     const moved = movement !== null && (movement > 0 || (result.updated === true && movement === 0 && normalizeVersion(result.version) !== normalizeVersion(result.before)));
-    const what = moved ? `Hermes updated${result.version ? ` to v${result.version}` : ''}` : valid && result.current === true ? 'Hermes is already up to date'
+    const what = moved ? `Hermes updated${result.version ? ` to ${result.version}` : ''}` : valid && result.current === true ? 'Hermes is already up to date'
       : `Hermes update warning: ${redactReport(result.error || 'version unchanged or unverified')}`;
     if (messaged) return `${what}${where}; your bot messaged you on Telegram.`;
     const first = (result.messages || []).find((m) => !m.sent && m.error)?.error || '';
@@ -402,7 +405,7 @@ function vmPluginLines({ plugins, gatewayRestarted, gatewayRestartCmd } = {}, { 
   const lines = list.map((p) => {
     const comparison = target ? compareVersions(p.after, target) : null;
     const missed = target && (comparison === null || comparison < 0);
-    const subject = `Plugin ${p.name || 'unknown'} (${p.profile || 'default'})`;
+    const subject = pluginSubject(p.name || 'unknown', p.profile || 'default');
     const evidence = missed ? `${subject} ${comparison === null ? 'version unverified' : `on ${normalizeVersion(p.after)}`} (wanted ${target}): ${p.error || p.status || 'no version evidence'}`
       : target ? pluginStatusText(p, { subject })
       : pluginStatusText(p, { qualified });
@@ -413,7 +416,7 @@ function vmPluginLines({ plugins, gatewayRestarted, gatewayRestartCmd } = {}, { 
     // The guest names the restart that works there: a supervisorctl command
     // when the gateway runs under a service manager like supervisord.
     const cmd = String(gatewayRestartCmd || 'hermes gateway restart');
-    lines.push({ text: `Your agent needs a restart to load the new plugin. On your VM run: ${cmd}`, tone: 'warn' });
+    lines.push({ text: `Your agent needs a restart to load the new plugin. On your server, run: ${cmd}`, tone: 'warn' });
   }
   return lines;
 }

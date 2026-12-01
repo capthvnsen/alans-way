@@ -132,7 +132,7 @@ test('a server behind the app, or with its browser down, offers the update', () 
 test('plugin freshness: the catalog pin is the published version, other installs compare to the newest tag', () => {
   const plugin = (p, tag = 'v0.7.0') => buildFindings(healthy({ server: healthyServer({ pluginTag: tag,
     profiles: [{ ...healthyServer().profiles[0], plugins: [p] }] }) }));
-  const row = (findings) => byTitle(findings, /alans-way/);
+  const row = (findings) => byTitle(findings, /Open Alan plugin/);
   assert.equal(row(plugin({ name: 'alans-way', version: '0.6.2', class: 'catalog', updateAvailable: true })).action, 'update-server');
   assert.equal(row(plugin({ name: 'alans-way', version: '0.6.2', class: 'catalog', updateAvailable: false })).level, 'ok',
     'a newer GitHub tag the catalog has not picked up is not a problem');
@@ -141,7 +141,7 @@ test('plugin freshness: the catalog pin is the published version, other installs
     'a dev install newer than the newest tag is up to date');
   assert.match(row(plugin({ name: 'alans-way', version: '0.7.0', class: '', updateAvailable: false }, '')).title, /Couldn.t check/);
   const unknown = row(plugin({ name: 'alans-way', version: '0.6.2', class: 'catalog', updateAvailable: null }));
-  assert.equal(unknown.title, 'Couldn’t check alans-way for updates');
+  assert.equal(unknown.title, 'Couldn’t check Open Alan plugin for updates');
   assert.equal(unknown.level, 'warn');
   assert.match(row(plugin({ name: 'alans-way', version: '0.6.2', class: 'catalog' })).title, /Couldn.t check/, 'no answer is not an answer');
 });
@@ -149,12 +149,12 @@ test('plugin freshness: the catalog pin is the published version, other installs
 test('a profile the time budget did not reach gets one row and no plugin or backend rows', () => {
   const late = { profile: 'work', computerBackend: '', plugins: [{ name: 'alans-way', version: '0.6.0', class: '', updateAvailable: null }], checked: false };
   const findings = buildFindings(healthy({ server: healthyServer({ profiles: [healthyServer().profiles[0], late] }) }));
-  const work = findings.filter((f) => f.title.startsWith('work: '));
+  const work = findings.filter((f) => f.title.startsWith('profile work: '));
   assert.deepEqual(work.map(({ level, title, fix }) => ({ level, title, fix })),
-    [{ level: 'warn', title: 'work: Not checked (out of time)', fix: 'Check again later.' }]);
+    [{ level: 'warn', title: 'profile work: Not checked (out of time)', fix: 'Check again later.' }]);
   const only = buildFindings(healthy({ server: healthyServer({ profiles: [{ ...late, profile: 'default' }] }) }));
   assert.equal(byTitle(only, /^Not checked/).level, 'warn');
-  assert.equal(byTitle(only, /alans-way|Computer use/), undefined);
+  assert.equal(byTitle(only, /Open Alan plugin|Computer use/), undefined);
 });
 
 test('the built-in computer-use backend, the setup audit and the time budget each show up', () => {
@@ -197,7 +197,7 @@ test('a server with no browser host checkout still shows its plugin and audit ro
   assert.match(notInstalled.fix, /setup prompt/);
   assert.equal(findings.some((f) => f.action === 'update-server'), false,
     'updating cannot install a missing checkout; the setup prompt is the fix');
-  assert.equal(byTitle(findings, /alans-way 0\.7\.0 is the latest/).level, 'ok', 'plugin rows are not hidden');
+  assert.equal(byTitle(findings, /Open Alan plugin 0\.7\.0 is the latest/).level, 'ok', 'plugin rows are not hidden');
   assert.equal(byTitle(findings, /Chromium is not installed/).level, 'fail');
   assert.equal(byTitle(findings, /audit/).title, 'Setup audit passed');
 });

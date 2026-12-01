@@ -113,8 +113,8 @@ app.whenReady().then(async () => {
     await check('zero-result search explains and offers recovery', async () => {
       assert.equal(await evaluate('document.querySelectorAll(".bot-row").length'), 0);
       assert.equal(await hidden('bot-search-empty'), false);
-      assert.match(await evaluate('document.getElementById("bot-search-empty").textContent'), /No agents found/);
-      assert.equal(await evaluate('document.getElementById("bot-search-status").textContent'), 'No agents found.');
+      assert.match(await evaluate('document.getElementById("bot-search-empty").textContent'), /No bots found/);
+      assert.equal(await evaluate('document.getElementById("bot-search-status").textContent'), 'No bots found.');
       await key('Tab'); assert.equal(await active(), 'bot-search-clear'); await key('Enter');
       assert.equal(await active(), 'bot-search'); assert.equal(await evaluate('document.getElementById("bot-search").value'), '');
       assert.equal(await evaluate('document.querySelectorAll(".bot-row").length'), 2);

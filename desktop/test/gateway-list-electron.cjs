@@ -124,7 +124,7 @@ if (!process.versions.electron) {
       // Native chat joins: still one row per bot, and the menu lists the three gateways in order with a check on the one shown.
       await until(async () => (await menu()).filter((key) => key !== 'settings' && key !== 'cron').join() === 'telegram,hermes-desktop*,native', 'three gateways in the menu');
       assert.equal(await run(`document.querySelectorAll('#bot-list .bot-row').length`), 2, 'still one row per bot');
-      assert.equal(await run(`document.getElementById('bot-list').getAttribute('aria-label')`), 'Your agents (2)', 'the count is bots');
+      assert.equal(await run(`document.getElementById('bot-list').getAttribute('aria-label')`), 'Your bots (2)', 'the count is bots');
       assert.equal(await run(`document.getElementById('bot-list').getAttribute('role')`), 'list');
       // The pages join the menu below a divider whenever Hermes Desktop has them.
       await openMenu();
@@ -149,7 +149,7 @@ if (!process.versions.electron) {
       // Search filters the rows; the count stays.
       await run(`(() => { const i = document.getElementById('bot-search'); i.value = 'scout'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
       await until(async () => (await bots()).replace(/\*/g, '') === '1002', 'search narrows to Scout');
-      assert.equal(await run(`document.getElementById('bot-list').getAttribute('aria-label')`), 'Your agents (2)');
+      assert.equal(await run(`document.getElementById('bot-list').getAttribute('aria-label')`), 'Your bots (2)');
       await run(`document.getElementById('bot-search-clear').click()`);
       await until(async () => (await bots()).replace(/\*/g, '') === '1001 1002', 'search cleared');
       // An unsaved address in Settings, Chat surface survives Escape without being saved.
@@ -382,7 +382,7 @@ if (!process.versions.electron) {
     } else {
       // No Telegram bots: one built-in bot with one row, a menu of Hermes and native chat (no Telegram), and no sections.
       await until(async () => (await bots()) === 'hermes*', 'built-in row');
-      assert.equal(await run(`document.getElementById('bot-list').getAttribute('aria-label')`), 'Your agents (1)');
+      assert.equal(await run(`document.getElementById('bot-list').getAttribute('aria-label')`), 'Your bots (1)');
       assert.equal(await run(`document.querySelector('${row('hermes')} .bot-name').textContent`), 'Hermes on localhost');
       assert.equal((await selectedRows()).length, 1);
       await until(async () => (await menu()).filter((key) => !['settings', 'cron'].includes(key)).length === 2, 'two gateways');

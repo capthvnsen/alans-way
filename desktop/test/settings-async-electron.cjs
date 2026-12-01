@@ -130,7 +130,7 @@ app.whenReady().then(async () => {
     await key('Tab', true); assert.equal((await active()).id, 'settings-test-path');
     const box = await geometry('#settings-test-path', '[data-settings-section=agent-setup] .connection-check-status');
     await shot('path-busy-outline'); gate.release({ result: { ok: true, detail: 'Round2 external success fixture; no connection executed.' } });
-    await wait(body, text => text.includes('Saved SSH path passed. Hermes authentication and bot setup were not checked.'));
+    await wait(body, text => text.includes('Saved SSH path passed. Hermes authentication and agent setup were not checked.'));
     observations.busyActivation = { calls: count('test-agent-path') - before, busy, box, after: await active() };
     assert.equal(count('test-agent-path') - before, 1, 'Repeated activation must not dispatch again');
     assert.equal(busy.id, 'settings-test-path'); assert.deepEqual(box, { focused: true, outline: 2, complete: true, feedback: true });
@@ -151,7 +151,7 @@ app.whenReady().then(async () => {
     await js('document.getElementById("mac-ssh-host").select()');
     await wc.debugger.sendCommand('Input.insertText', { text: `round2-draft@${fixtureTailnet}` });
     gate.release({ result: { ok: true, detail: 'Round2 response after field movement.' } });
-    await wait(body, text => text.includes('Addresses or bot changed. Check the saved path again.'));
+    await wait(body, text => text.includes('Addresses or agent changed. Check the saved path again.'));
     assert.equal((await active()).id, 'mac-ssh-host');
     assert.equal(await js('document.getElementById("mac-ssh-host").value'), `round2-draft@${fixtureTailnet}`);
   });

@@ -135,6 +135,6 @@ test('packaged Linux Check now reads app releases without staging an automatic i
   assert.equal(vm.runInContext('updateDriver', context), 'none');
   offline = true;
   await vm.runInContext('checkAppVersions();', context);
-  assert.equal(versions().components.find(c => c.id === 'app').status, 'latest not checked yet');
+  assert.equal(versions().components.find(c => c.id === 'app').status, 'latest version not checked');
   assert.equal(versions().upToDate, false, 'a failed release check cannot certify currency');
 });

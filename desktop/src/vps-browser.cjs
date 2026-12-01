@@ -14,7 +14,7 @@ const checkScriptPath = (value) => SCRIPT_PATH.test(value) ? '' : 'Invalid VPS b
 // sudo is POSIX-only, so a Windows drive path never gets it.
 const remoteCommand = (cfg) => {
   const windows = /^[A-Za-z]:/.test(cfg.scriptPath);
-  if (cfg.sudo && (cfg.brokerSshHost || process.env.HERMES_WORKSPACE_REQUIRE_BOT_CREDENTIALS === '1')) throw new Error('Use the separate broker SSH user; generic sudo request helpers are refused.');
+  if (cfg.sudo && (cfg.brokerSshHost || process.env.HERMES_WORKSPACE_REQUIRE_BOT_CREDENTIALS === '1')) throw new Error('Use the separate browser account SSH user; generic sudo request helpers are refused.');
   const node = cfg.sudo && !windows ? '_alan_node=$(command -v node) && sudo -n "$_alan_node"' : 'node';
   const command = node + ' "' + cfg.scriptPath + '" request';
   return windows ? command : posixCommand(command);
@@ -150,10 +150,10 @@ function brokerTarget(cfg) {
     return cfg.sshHost;
   }
   const agentUser = (cfg?.sshHost || '').split('@');
-  if (!host || !cfg?.scriptPath) throw new Error('Configure a separate browser broker SSH login in Settings.');
-  if (!isSshTarget(host)) throw new Error(sshTailscaleNameError(host, 'the server') || 'Use explicit, different OS users for the agent and browser broker SSH logins.');
+  if (!host || !cfg?.scriptPath) throw new Error('Configure a separate browser account SSH login in Settings.');
+  if (!isSshTarget(host)) throw new Error(sshTailscaleNameError(host, 'the server') || 'Use explicit, different OS users for the agent and browser account SSH logins.');
   if (!host.includes('@') || agentUser.length !== 2 || host.split('@')[0] === agentUser[0])
-    throw new Error('Use explicit, different OS users for the agent and browser broker SSH logins.');
+    throw new Error('Use explicit, different OS users for the agent and browser account SSH logins.');
   return host;
 }
 function createVpsBrowser({ getConfig }) {

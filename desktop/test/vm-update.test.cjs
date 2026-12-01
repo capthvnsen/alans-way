@@ -381,29 +381,29 @@ test('guest progress lines stream back through onProgress', async () => {
   const seen = [];
   const updater = createVmUpdater({ run, readScript });
   await updater.updateVm(vm(), 'v0.3.2', (id, text) => seen.push(`${id}:${text}`));
-  assert.deepEqual(seen, ['agent:Updating agent plugins…', 'agent:Restarting your agent…']);
+  assert.deepEqual(seen, ['agent:Updating Open Alan plugins…', 'agent:Restarting your agent…']);
 });
 
 test('vmPhaseText translates script progress into UI text', () => {
   assert.equal(vmPhaseText('restarting the agent gateway'), 'Restarting your agent…');
-  assert.equal(vmPhaseText('updating Hermes plugins'), 'Updating agent plugins…');
+  assert.equal(vmPhaseText('updating Hermes plugins'), 'Updating Open Alan plugins…');
   assert.equal(vmPhaseText('checkout pinned at v0.3.2'), '');
   assert.equal(vmPhaseText(''), '');
 });
 
 test('pluginStatusText covers every per-plugin UI state', () => {
   const p = { profile: 'default', name: 'alans-way', before: '0.6.1', after: '0.6.2' };
-  assert.equal(pluginStatusText({ ...p, status: 'updated' }), 'Plugin updated (v0.6.1 to v0.6.2)');
-  assert.equal(pluginStatusText({ ...p, status: 'updated' }, { qualified: true }), 'Plugin alans-way updated (v0.6.1 to v0.6.2)');
-  assert.equal(pluginStatusText({ ...p, status: 'current' }), 'Plugin is current');
+  assert.equal(pluginStatusText({ ...p, status: 'updated' }), 'Open Alan plugin updated (0.6.1 to 0.6.2)');
+  assert.equal(pluginStatusText({ ...p, status: 'updated' }, { qualified: true }), 'Open Alan plugin (default) updated (0.6.1 to 0.6.2)');
+  assert.equal(pluginStatusText({ ...p, status: 'current' }), 'Open Alan plugin is current');
   assert.equal(
     pluginStatusText({ ...p, status: 'needs_approval' }),
-    'Plugin update needs your approval. On your VM run: hermes plugins update alans-way');
+    'Open Alan plugin update needs your approval. On your server, run: hermes plugins update alans-way');
   assert.equal(
     pluginStatusText({ ...p, profile: 'alpha', status: 'needs_approval' }),
-    'Plugin update needs your approval. On your VM run: hermes -p alpha plugins update alans-way');
-  assert.equal(pluginStatusText({ ...p, status: 'failed', error: 'registry unreachable' }), 'Plugin update failed: registry unreachable');
-  assert.equal(pluginStatusText({ ...p, status: 'skipped', error: 'local changes' }), 'Plugin update skipped: local changes');
+    'Open Alan plugin update needs your approval. On your server, run: hermes -p alpha plugins update alans-way');
+  assert.equal(pluginStatusText({ ...p, status: 'failed', error: 'registry unreachable' }), 'Open Alan plugin update failed: registry unreachable');
+  assert.equal(pluginStatusText({ ...p, status: 'skipped', error: 'local changes' }), 'Open Alan plugin update skipped: local changes');
 });
 
 test('vmPluginLines prefixes entries when a VM reports more than one and warns on a missed restart', () => {
@@ -415,7 +415,7 @@ test('vmPluginLines prefixes entries when a VM reports more than one and warns o
     ],
   });
   assert.equal(lines.length, 3);
-  assert.match(lines[0].text, /alans-way updated/);
+  assert.match(lines[0].text, /Open Alan plugin \(default\) updated/);
   assert.equal(lines[0].tone, 'ok');
   assert.equal(lines[1].tone, 'warn');
   assert.match(lines[1].text, /hermes -p alpha plugins update alans-way/);

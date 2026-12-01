@@ -295,7 +295,7 @@
     const stage = element('div', 'avatar-stage'), preview = element('div', 'avatar-editor-preview');
     const previewCopy = element('div', 'avatar-preview-copy'), live = element('span', 'avatar-live-label');
     previewCopy.append(element('span', 'avatar-eyebrow', 'LIVE PREVIEW'), live,
-      element('p', 'settings-note', 'The glow shows only while a live bot activity signal is present. The eyes move on the bot’s picture at the bottom of the agent list.'));
+      element('p', 'settings-note', 'The glow shows only while a live bot activity signal is present. The eyes move on the bot’s picture at the bottom of the bot list.'));
     stage.append(preview, previewCopy); wrap.append(stage);
 
     const libraryHeading = element('div', 'avatar-library-heading');

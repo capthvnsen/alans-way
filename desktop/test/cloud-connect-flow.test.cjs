@@ -332,7 +332,7 @@ test('a saved broker address still gates the DIY connect step exactly as before'
   const result = await f.connect();
   assert.equal(result.ok, false);
   assert.equal(result.stage, 'path');
-  assert.match(result.detail, /separate broker SSH login/);
+  assert.match(result.detail, /browser account SSH address/);
   assert.equal(f.prefs.cloud.step, 'connect');
   assert.ok(!f.calls.includes('path'));
 });

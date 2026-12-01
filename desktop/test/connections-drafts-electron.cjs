@@ -281,7 +281,7 @@ app.whenReady().then(async () => {
         await open();
         try {
           const text = await js('document.querySelector("[data-settings-section=agent-setup]").innerText');
-          assert.match(text, /follow openalan.com\/agent-prompt/); assert.match(text, /set up the Open Alan Plugin, preserving Hermes/);
+          assert.match(text, /follow openalan.com\/agent-prompt/); assert.match(text, /set up the Open Alan plugin, preserving Hermes/);
           assert.match(text, /Expect approval steps/); assert.match(text, /report.*checks.*warnings.*unfinished/);
           await click('#settings-copy-setup-prompt'); await idle('#settings-copy-setup-prompt');
           const actual = await clipboard.readText();

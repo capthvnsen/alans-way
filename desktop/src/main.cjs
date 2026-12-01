@@ -1988,10 +1988,10 @@ function sshWrite(host, remotePath, content, { timeoutMs = 15000 } = {}) {
 // SSH access is provisioned by an administrator; never install an agent key
 // into the human account, where it could read every broker credential.
 function checkBrokerSetup() {
-  if (!prefs.vpsBrowser?.brokerSshHost) return { ok: false, detail: 'Legacy browser transport is still enabled. Provision a separate broker OS account and save its login before setup can continue.' };
+  if (!prefs.vpsBrowser?.brokerSshHost) return { ok: false, detail: 'The older shared browser login is still enabled. Set up a separate browser account and save its SSH address before setup can continue.' };
   if (/^root@/i.test(prefs.vpsBrowser?.sshHost || '')) return { ok: false, detail: 'Run Hermes bots under a separate non-root OS account, then save that agent SSH login in Settings.' };
   try { brokerTarget(prefs.vpsBrowser); }
-  catch { return { ok: false, detail: 'Configure a separate broker SSH login in Settings and provision its access manually. Agent keys must never authorize the human account.' }; }
+  catch { return { ok: false, detail: 'Enter the browser account SSH address in Settings after that account is set up. Agent keys must never authorize the human account.' }; }
   return { ok: true };
 }
 // The saved VPS SSH path check, shared by Settings and the connect step.
@@ -2001,7 +2001,7 @@ function testAgentPath() {
   if (!ready.ok) return Promise.resolve(ready);
   const host = brokerTarget(prefs.vpsBrowser);
   const mac = (prefs.macSshHost || '').trim();
-  if (!host) throw new Error('Save the broker SSH login first.');
+  if (!host) throw new Error('Save the browser account SSH address first.');
   if (!isSshTarget(host)) throw new Error(sshTailscaleNameError(host, 'the server') || 'The saved VPS SSH address is invalid. Re-enter it as user@Tailscale-IP.');
   if (!mac) throw new Error(`Enter this ${HOST_LABEL === 'windows' ? 'PC' : 'computer'}’s SSH address as your VPS reaches it.`);
   if (!isSshTarget(mac)) throw new Error(sshTailscaleNameError(mac, 'this computer') || 'The saved SSH address for this computer is invalid. Re-enter it as user@Tailscale-IP.');
@@ -2013,7 +2013,7 @@ function testAgentPath() {
     child.stderr.on('data', chunk => { out += chunk; });
     child.on('error', () => resolve({ ok: false, detail: 'Could not start ssh. Check local ssh access.' }));
     child.on('close', code => resolve(out.includes('AGENT_PATH_OK')
-      ? { ok: true, detail: `The trusted broker reaches this ${HOST_LABEL === 'mac' ? 'Mac' : HOST_LABEL === 'windows' ? 'PC' : 'computer'} over SSH. Per-bot transport must be provisioned separately.` }
+      ? { ok: true, detail: `The browser account reaches this ${HOST_LABEL === 'mac' ? 'Mac' : HOST_LABEL === 'windows' ? 'PC' : 'computer'} over SSH.` }
       : out.includes('Tailscale SSH requires an additional check')
         ? { ok: false, detail: 'Tailscale SSH on the VPS wants a browser check for this login, which unattended agents cannot pass. In the Tailscale admin console → Access controls, change the SSH rule for this user from "check" to "accept".' }
         : { ok: false, detail: `Path check failed (exit ${code}). ${out.trim().slice(0, 300)}` }));
@@ -2517,8 +2517,8 @@ function registerIpc() {
           const sshHost = String(value.vpsBrowser.sshHost || '').trim();
           if (sshHost && !isSshTarget(sshHost)) throw new Error(sshInputError(sshHost, 'VPS', 'the server'));
           const brokerSshHost = String(value.vpsBrowser.brokerSshHost || '').trim();
-          if (brokerSshHost && !isSshTarget(brokerSshHost)) throw new Error(sshInputError(brokerSshHost, 'browser broker', 'the server'));
-          if (brokerSshHost && (!brokerSshHost.includes('@') || !sshHost.includes('@') || brokerSshHost.split('@')[0] === sshHost.split('@')[0])) throw new Error('Use explicit, different OS users for agent and browser broker SSH logins.');
+          if (brokerSshHost && !isSshTarget(brokerSshHost)) throw new Error(sshInputError(brokerSshHost, 'browser account', 'the server'));
+          if (brokerSshHost && (!brokerSshHost.includes('@') || !sshHost.includes('@') || brokerSshHost.split('@')[0] === sshHost.split('@')[0])) throw new Error('Use explicit, different OS users for agent and browser account SSH logins.');
           const scriptPath = String(value.vpsBrowser.scriptPath || '').trim();
           if (scriptPath && checkScriptPath(scriptPath)) throw new Error(checkScriptPath(scriptPath));
           // When the VM's SSH address moves to a different host, the noVNC

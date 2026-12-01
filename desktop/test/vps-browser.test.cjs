@@ -23,7 +23,7 @@ test('script paths are absolute Unix or Windows paths from a small safe alphabet
 test('POSIX browser commands add user tools; Windows keeps its native command', () => {
   assert.equal(remoteCommand({ scriptPath: '/opt/hermes app/h.cjs' }), posixCommand('node "/opt/hermes app/h.cjs" request'));
   assert.equal(remoteCommand({ scriptPath: 'C:\\Users\\a b\\h.cjs' }), 'node "C:\\Users\\a b\\h.cjs" request');
-  assert.throws(() => remoteCommand({ scriptPath: '/x/h.cjs', sudo: true, brokerSshHost: 'broker@host.example' }), /separate broker SSH user/);
+  assert.throws(() => remoteCommand({ scriptPath: '/x/h.cjs', sudo: true, brokerSshHost: 'broker@host.example' }), /separate browser account SSH user/);
 });
 
 test('requests are sent as ASCII so no shell re-encodes them', () => {
@@ -145,7 +145,7 @@ test('settleWithin gives up on a hung promise', async () => {
 });
 
 test('provisioned broker sudo request helpers are refused on every platform', () => {
-  for (const scriptPath of ['C:/h.cjs', '/h.cjs']) assert.throws(() => remoteCommand({ scriptPath, sudo: true, brokerSshHost: 'broker@host.example' }), /separate broker SSH user/);
+  for (const scriptPath of ['C:/h.cjs', '/h.cjs']) assert.throws(() => remoteCommand({ scriptPath, sudo: true, brokerSshHost: 'broker@host.example' }), /separate browser account SSH user/);
 });
 
 test('the mirror cap is measured on the escaped payload that is actually sent', () => {
@@ -238,7 +238,7 @@ test('an installed shared login is preserved until broker separation is selected
   const prior = process.env.HERMES_WORKSPACE_REQUIRE_BROKER_SSH;
   try {
     process.env.HERMES_WORKSPACE_REQUIRE_BROKER_SSH = '1';
-    assert.throws(() => brokerTarget(config), /separate browser broker/);
+    assert.throws(() => brokerTarget(config), /separate browser account/);
   } finally {
     if (prior === undefined) delete process.env.HERMES_WORKSPACE_REQUIRE_BROKER_SSH;
     else process.env.HERMES_WORKSPACE_REQUIRE_BROKER_SSH = prior;

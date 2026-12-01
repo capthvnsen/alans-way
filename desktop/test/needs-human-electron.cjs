@@ -110,7 +110,7 @@ app.whenReady().then(async () => {
   assert.equal(await evaluate('document.querySelectorAll("#needs-you-banner img").length'), 0, 'the note is escaped, not parsed as HTML');
   assert.equal(await evaluate('window.pwned'), undefined);
   assert.equal(await pageWc.executeJavaScript('document.body.innerText.includes("needs you")'), false, 'nothing is injected into the page');
-  assert.equal(await evaluate('document.getElementById("needs-you-give-back").textContent'), 'Give back to agent');
+  assert.equal(await evaluate('document.getElementById("needs-you-give-back").textContent'), 'Give back to bot');
 
   const heldBeforeStale = (await api(`/v1/tabs/${tab.id}`)).data;
   const refusedLocal = await invoke('control', { id: tab.id, host: tab.host, controller: 'agent', giveBack: true, epoch: releasedEpoch - 1 });

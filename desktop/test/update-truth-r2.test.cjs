@@ -30,7 +30,7 @@ test('host adapter carries guest plugin warnings to every update surface', async
   const rows = await U.runSteps([{ id: 'host', name: 'host', from: '0.7.0', to: '0.21.5' }], (s) => adapter(s, target));
   assert.equal(rows[0].state, 'warn');
   for (const text of [rows[0].warningText, U.summarizeRun(rows), U.runLogText(rows), U.reportText(rows)]) {
-    assert.match(text, /alans-way-computer.*work.*catalog pin/);
+    assert.match(text, /Open Alan plugin for computer use.*profile work.*catalog pin/);
     assert.doesNotMatch(text, /Everything is updated/);
   }
 });

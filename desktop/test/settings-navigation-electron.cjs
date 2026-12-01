@@ -151,7 +151,7 @@ app.whenReady().then(async () => {
   await check('release channel defaults to Stable, persists opt-in, and clearly waits for restart', async () => {
     await search('release channel');
     assert.equal(await js('document.getElementById("settings-release-channel").value'), 'stable');
-    assert.match(await js('document.querySelector("[data-settings-section=updates]").innerText'), /Current channel: Stable.*Installed v/);
+    assert.match(await js('document.querySelector("[data-settings-section=updates]").innerText'), /Current channel: Stable.*Installed \d/);
     await js('(() => { const select=document.getElementById("settings-release-channel"); select.value="nightly"; select.dispatchEvent(new Event("change", {bubbles:true})); })()');
     await wait(() => js('workspace.getState()'), value => value.releaseChannel === 'nightly');
     assert.equal(JSON.parse(fs.readFileSync(path.join(profile, 'preferences.json'))).releaseChannel, 'nightly');
