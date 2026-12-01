@@ -518,13 +518,19 @@ async function serve() {
     const wc = tab.view.webContents;
     requireActor(tab, botId, body.epoch, true, overseer);
     requireResponsiveTab(tab);
+    if (depth === 0 && body.action === 'batch' && Array.isArray(body.steps)) {
+      try { batchFlow.validateBatch(body.steps.slice(0, 25), { approved: body.approval !== undefined }); } catch (error) { throw fail(error.message); }
+    }
     if (depth === 0) input.approve(tab, body);
     const finish = async (payload, opts) => depth > 0 ? { ...payload, ...(opts?.clicked ? { clicked: opts.clicked } : {}) } : { ...payload, ...(await actionEffect(tab, { ...opts, held: body.generation })) };
     const probe = (cond) => wc.executeJavaScript(batchFlow.conditionExpression(cond, tab.refSeed)).catch(() => false);
     if (batchFlow.FLOW_ACTIONS.has(body.action)) {
       if (depth === 0 || !body[FLOW]) throw fail('if and repeat run inside a batch.');
       // Inner steps get the epoch only: an approval belongs to one top-level step, so they face the commit gate on their own.
-      return batchFlow.run(body, { ctx: body[FLOW], test: probe, before: checkCall, aborted: () => false, leaf: (step) => vpsPerform(tab, { ...step, epoch: body.epoch }, botId, overseer, 1) });
+      return batchFlow.run(body, { ctx: body[FLOW], test: probe, before: checkCall, aborted: () => false, leaf: async (step) => {
+        try { return await vpsPerform(tab, { ...step, epoch: body.epoch }, botId, overseer, 1); }
+        catch (error) { throw batchFlow.flowApprovalError(error); }
+      } });
     }
     if (body.action === 'batch') {
       if (depth > 0) throw fail('Batches cannot nest.');

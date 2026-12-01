@@ -1,7 +1,7 @@
 // All input stays inside this tab's Chromium target. Never focus a native view,
 // activate a window, use the clipboard for typing, or move the system pointer.
 const { followUpArmExpression, followUpCloseExpression, FOLLOW_UP_KEY, REFS_KEY, PICK, refsSource, CHALLENGE_HIT_SOURCE, challengeExpression, challengeHitExpression } = require('./browser-page.cjs');
-const { looksLikeCommit, isActionUrl, isReadOnlyScript, READ_ONLY_CDP } = require('./commit-patterns.cjs');
+const { looksLikeCommit, isActionUrl, isReadOnlyScript, READ_ONLY_CDP, DEFERRED } = require('./commit-patterns.cjs');
 const { cdpMethodError, TAB_UNRESPONSIVE_MESSAGE } = require('./core.cjs');
 const crypto = require('node:crypto');
 const INPUT_ACTIONS = new Set(['move', 'click', 'double_click', 'right_click', 'drag', 'type', 'press', 'scroll', 'select']);
@@ -38,13 +38,6 @@ function approvalActionKey(body) {
 }
 const commitRequired = (why) => fail(`commit_required: ${why}. It did not run. Repeat the call with commit: {kind, summary, amount?, currency?, counterparty?} so the user can approve it.`, 403);
 const LOOKS = 'looks like it buys, books, sends, posts, submits or deletes';
-// Page script that sets up later work (a timer, an observer, an event
-// handler) or sends something itself (a request, a form submit) could commit
-// after this check, once the page shows "Place order"; it needs approval on
-// any page. A source-text check, so it stops the plain forms, not a script
-// built to hide them (see the PR's residual risk).
-const DEFERRED = /\b(?:setTimeout|setInterval|requestAnimationFrame|requestIdleCallback|queueMicrotask|MutationObserver|IntersectionObserver|ResizeObserver|PerformanceObserver|addEventListener|requestSubmit|fetch|XMLHttpRequest|sendBeacon|WebSocket|EventSource|Worker|SharedWorker)\b|\b(?:eval|Function|import)\s*\(|\.submit\s*\(|\bon(?:click|dblclick|mouse\w*|pointer\w*|key\w*|touch\w*|load|error|focus\w*|blur|change|input|submit|scroll|animation\w*|transition\w*|message|hashchange|popstate)\s*=(?!=)|"on[a-z]+"/;
-
 // A wedged renderer leaves executeJavaScript pending forever and would
 // wedge tab.queue behind it. Bound every probe like snapshot's 10s race.
 function withTimeout(promise, ms) {

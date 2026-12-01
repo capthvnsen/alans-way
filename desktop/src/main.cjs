@@ -3331,6 +3331,9 @@ async function performStep(tab, body, botId, depth, isAborted) {
   requireResponsiveTab(tab);
   const wc = tab.view.webContents;
   if (depth === 0) await syncDialogGuard(tab);
+  if (depth === 0 && body.action === 'batch' && Array.isArray(body.steps)) {
+    try { batchFlow.validateBatch(body.steps.slice(0, 25), { approved: body.approval !== undefined }); } catch (error) { throw Object.assign(error, { status: 400 }); }
+  }
   if (depth === 0) agentInput.approve(tab, body);
   const reply = (payload) => depth > 0 ? payload : actionReply(tab, payload);
   const finish = async (payload, opts) => depth > 0 ? { ...payload, ...(opts?.clicked ? { clicked: opts.clicked } : {}) } : actionReply(tab, { ...payload, ...(await actionEffect(tab, { ...opts, held: body.generation })) });
@@ -3339,7 +3342,10 @@ async function performStep(tab, body, botId, depth, isAborted) {
     if (depth === 0 || !body[FLOW]) throw Object.assign(new Error('if and repeat run inside a batch.'), { status: 400 });
     dryRun(tab);
     // Inner steps get the epoch only: an approval belongs to one top-level step, so they face the commit gate on their own.
-    return batchFlow.run(body, { ctx: body[FLOW], test: probe, aborted: isAborted, before: () => { if (isAborted()) throw Object.assign(new Error('The request was closed; remaining steps were not run.'), { status: 499 }); }, leaf: (step) => performAction(tab, { ...step, epoch: body.epoch }, botId, 1, isAborted) });
+    return batchFlow.run(body, { ctx: body[FLOW], test: probe, aborted: isAborted, before: () => { if (isAborted()) throw Object.assign(new Error('The request was closed; remaining steps were not run.'), { status: 499 }); }, leaf: async (step) => {
+      try { return await performAction(tab, { ...step, epoch: body.epoch }, botId, 1, isAborted); }
+      catch (error) { throw batchFlow.flowApprovalError(error); }
+    } });
   }
   if (body.action === 'batch') {
     if (depth > 0) throw Object.assign(new Error('Batches cannot nest.'), { status: 400 });
