@@ -29,46 +29,43 @@
       const row = [...list.children].find((node) => node.dataset.id && offsetOf(node) + node.offsetHeight > scroller.scrollTop);
       scrolls.set(draftKey(), { pinned, shown, top: scroller.scrollTop, id: row?.dataset.id, delta: row ? scroller.scrollTop - offsetOf(row) : 0 });
     };
-    // Rows near the view paint at full height as content-visibility lets them in, which can
-    // take more than a fixed frame or two. Keep reseating the anchor until the layout is quiet.
-    let restoring = null, restoreFrame = 0;
+    // Rows near the view paint at full height as content-visibility lets them in. Keep the
+    // anchor as an intent for a bounded time and reseat it as soon as layout reports a change;
+    // counting animation frames loses on a slow or throttled machine.
+    let restoring = null, restoreTimer = 0, restoreQueued = false, lastUserInputAt = -Infinity, scrollPointer = null, lastScrollTop = 0, inputScrollDirection = 0;
+    const writeScroll = (top) => { scroller.scrollTop = top; lastScrollTop = scroller.scrollTop; };
     const endRestore = () => {
-      if (restoreFrame) cancelAnimationFrame(restoreFrame);
-      restoreFrame = 0;
+      clearTimeout(restoreTimer);
+      restoreTimer = 0;
       restoring = null;
     };
-    const scheduleRestore = () => {
-      if (restoring && !restoreFrame) restoreFrame = requestAnimationFrame(restoreStep);
-    };
-    const noteRestoreLayout = () => {
-      if (!restoring) return;
-      restoring.dirty = true;
-      restoring.stable = 0;
-      scheduleRestore();
-    };
-    function restoreStep() {
-      restoreFrame = 0;
+    function applyRestore() {
       const current = restoring;
       if (!current) return;
       if (!visible || current.key !== draftKey()) { endRestore(); return; }
+      const elapsed = performance.now() - current.started;
+      if (elapsed >= 5000) { endRestore(); return; }
       const row = current.id && [...list.children].find((node) => node.dataset.id === current.id);
       const rowTop = row && offsetOf(row);
-      scroller.scrollTop = row ? rowTop + current.delta : current.top;
-      current.expected = scroller.scrollTop;
-      const signature = row ? `${scroller.scrollHeight}|${Math.round(rowTop)}|${Math.round(row.offsetHeight)}` : `${scroller.scrollHeight}|`;
-      if (signature === current.signature) current.stable += 1;
-      else { current.signature = signature; current.stable = 0; }
-      if (current.dirty) { current.stable = 0; current.dirty = false; }
-      current.frames += 1;
-      if (current.frames >= 30 || current.stable >= 3) endRestore();
-      else scheduleRestore();
+      const nextTop = row ? rowTop + current.delta : current.top;
+      if (Math.abs(scroller.scrollTop - nextTop) > 0.5) writeScroll(nextTop);
+      clearTimeout(restoreTimer);
+      restoreTimer = setTimeout(endRestore, Math.min(750, 5000 - elapsed));
     }
+    const noteRestoreLayout = () => {
+      if (!restoring || restoreQueued) return;
+      restoreQueued = true;
+      queueMicrotask(() => {
+        restoreQueued = false;
+        applyRestore();
+      });
+    };
     const restoreScroll = (key = draftKey()) => {
       const saved = scrolls.get(key);
-      if (!visible || !saved || saved.pinned || key !== draftKey()) return;
       endRestore();
-      restoring = { key, id: saved.id, delta: saved.delta, top: saved.top, signature: '', stable: 0, frames: 0, dirty: false };
-      restoreStep();
+      if (!visible || !saved || saved.pinned || key !== draftKey()) return;
+      restoring = { key, id: saved.id, delta: saved.delta, top: saved.top, started: performance.now() };
+      applyRestore();
     };
     const mark = (name) => requestAnimationFrame(() => setTimeout(() => marks.push({ name, t: performance.now() }), 0));
     const draftKey = () => state?.activeId || 'new';
@@ -101,6 +98,8 @@
     const jump = button('nc-jump hidden', 'Jump to latest', () => { endRestore(); pinned = true; toBottom(); jump.classList.add('hidden'); });
     root.addEventListener('keydown', (event) => {
       if (!['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key) || !scroller.contains(event.target)) return;
+      inputScrollDirection = ['ArrowUp', 'PageUp', 'Home'].includes(event.key) ? -1 : 1;
+      lastUserInputAt = performance.now();
       endRestore();
     }, true);
     const middle = el('div', 'nc-body');
@@ -254,7 +253,7 @@
       live.replaceChildren(...children);
     }
 
-    const toBottom = () => { scroller.scrollTop = scroller.scrollHeight; };
+    const toBottom = () => writeScroll(scroller.scrollHeight);
     // Rows grow from their estimated height once painted (content-visibility), so a pinned view follows.
     const follow = new ResizeObserver(() => {
       if (visible && pinned) toBottom();
@@ -262,11 +261,36 @@
     });
     for (const node of [scroller, list, live]) follow.observe(node);
     list.addEventListener('contentvisibilityautostatechange', noteRestoreLayout, true);
-    for (const type of ['wheel', 'touchstart', 'pointerdown']) scroller.addEventListener(type, endRestore, { passive: true });
+    // Only real input makes a scroll a user scroll. App writes, clamped writes that never moved,
+    // and scroll-anchoring adjustments produce scroll events too; they must never rewrite intent.
+    const noteUserInput = () => { lastUserInputAt = performance.now(); endRestore(); };
+    scroller.addEventListener('wheel', (event) => { inputScrollDirection = Math.sign(event.deltaY); noteUserInput(); }, { passive: true });
+    for (const type of ['touchstart', 'touchmove']) scroller.addEventListener(type, () => { inputScrollDirection = 0; noteUserInput(); }, { passive: true });
+    scroller.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      const box = scroller.getBoundingClientRect();
+      if (event.clientX < box.right - 24) return;
+      scrollPointer = event.pointerId;
+      inputScrollDirection = 0;
+      noteUserInput();
+    }, { passive: true });
+    scroller.addEventListener('pointermove', (event) => { if (event.pointerId === scrollPointer) noteUserInput(); }, { passive: true });
+    for (const type of ['pointerup', 'pointercancel']) scroller.addEventListener(type, (event) => {
+      if (event.pointerId !== scrollPointer) return;
+      scrollPointer = null;
+      noteUserInput();
+    }, { passive: true });
     scroller.addEventListener('scroll', () => {
+      const top = scroller.scrollTop, movement = top - lastScrollTop;
+      lastScrollTop = top;
       if (!visible) return;
-      if (restoring?.expected !== undefined && Math.abs(scroller.scrollTop - restoring.expected) > 1) endRestore();
-      pinned = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+      const input = scrollPointer !== null || performance.now() - lastUserInputAt < 500;
+      const direction = !inputScrollDirection || !movement || Math.sign(movement) === inputScrollDirection;
+      const user = input && movement !== 0 && direction;
+      if (user) {
+        endRestore();
+        pinned = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+      }
       if (pinned) jump.classList.add('hidden');
       if (scroller.scrollTop < 800 && !growing) growOlder();
     }, { passive: true });
@@ -278,7 +302,7 @@
         shown = Math.min(total, shown + CHUNK);
         renderThread();
         threadSig = sig();
-        scroller.scrollTop = scroller.scrollHeight - fromBottom;
+        writeScroll(scroller.scrollHeight - fromBottom);
         growing = false;
       } else if (thread?.hasOlder && !olderPending && state?.activeId) {
         olderPending = true;
@@ -444,6 +468,7 @@
       if (liveKey !== liveSig) { liveSig = liveKey; renderLive(); }
       if (pinned) toBottom();
       else jump.classList.remove('hidden');
+      if (restoring) noteRestoreLayout();
       if (visible && count) {
         if (paneArmed) { paneArmed = false; threadArmed = false; mark('pane-painted'); }
         else if (threadArmed) { threadArmed = false; mark('thread-painted'); }
@@ -486,7 +511,7 @@
       setState,
       setVisible(on) {
         const shown = on && !visible;
-        if (!on) keepScroll();
+        if (!on) { keepScroll(); endRestore(); }
         visible = on;
         if (shown) { paneArmed = true; grow(); if (state) { render(); restoreScroll(); } }
       },
