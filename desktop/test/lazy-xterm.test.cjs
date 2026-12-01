@@ -87,7 +87,7 @@ test('renderer lazy-loads xterm on first terminal data/open and flushes buffered
   fitScript.onload();
   await new Promise((r) => setImmediate(r));
 
-  assert.deepEqual(written, ['hello ', 'world', '\r\n[Session ended]\r\n']);
+  assert.deepEqual(written, ['hello ', 'world', '\r\n[Terminal disconnected]\r\n']);
   // Subsequent terminal open uses loaded xterm and focuses on deliberate open.
   ctx.state.canvasTab = 'terminal';
   ctx.state.terminals = ['b1'];

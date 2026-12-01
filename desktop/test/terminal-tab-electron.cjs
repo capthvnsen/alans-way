@@ -92,13 +92,22 @@ const until = async (read, why, ms = 15000) => {
   // Exiting the shell ends the session; Start offers a new one.
   await run(`terminalViews.get('1001').term.input('exit\\r')`);
   await until(async () => (await live()) === '1002', 'session ended');
-  assert.equal(await lineFor('1001', '[Session ended]'), true);
+  assert.equal(await lineFor('1001', '[Terminal disconnected]'), true);
   assert.equal(await run(`!document.getElementById('terminal-idle').classList.contains('hidden')`), true);
   assert.equal(await run(`!terminalViews.get('1001').host.classList.contains('hidden')`), true, 'the ended session’s output stays readable');
-  assert.equal(await run(`document.getElementById('terminal-start').textContent`), 'Restart terminal');
+  assert.equal(await run(`document.getElementById('terminal-idle-text').textContent`), 'Terminal disconnected.');
+  assert.equal(await run(`document.getElementById('terminal-start').textContent`), 'Reconnect');
   await run(`document.getElementById('terminal-start').click()`);
   await until(async () => (await state()).terminals.includes('1001'), 'restarted');
   assert.equal(await lineFor('1001', 'canvas-42'), true, 'a restart keeps the old scrollback');
+
+  // An explicit close is not a disconnect: the next visit offers a fresh terminal instead.
+  await run(`window.terminal.kill('1002')`);
+  await until(async () => (await live()) === '1001', 'second shell closed');
+  await pick('1002'); await showing('terminal');
+  assert.equal(await run(`document.getElementById('terminal-idle-text').textContent`), 'Open a shell on this computer.');
+  assert.equal(await run(`document.getElementById('terminal-start').textContent`), 'Start terminal');
+  assert.equal(await run(`terminalViews.has('1002')`), false, 'a closed terminal leaves no dead screen');
 
   // Only the Workspace page may drive a shell: the browser pane's pages have no bridge at all.
   assert.equal(await run(`typeof window.terminal.start + typeof window.terminal.input + typeof window.terminal.resize + typeof window.terminal.kill + Object.keys(window.terminal).length`), 'functionfunctionfunctionfunction6');

@@ -18,7 +18,7 @@ const killProcessGroup = (pid, kill = process.kill) => { if (Number.isInteger(pi
 function terminalCommand({ platform = process.platform, env = process.env, sshHost = '', sshOptions = [], cols, rows, exists = fs.existsSync } = {}) {
   if (platform === 'win32') return { unavailable: 'Terminal is not available on Windows yet.' };
   if (sshHost && !isSshTarget(sshHost)) return { unavailable: sshTailscaleNameError(sshHost, 'the server') || 'The saved SSH address is not valid. Re-enter it as user@Tailscale-IP.' };
-  const program = sshHost ? ['ssh', '-tt', ...sshOptions, '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=accept-new', '--', sshHost] : [userShell(env, exists), '-l'];
+  const program = sshHost ? ['ssh', '-tt', ...sshOptions, '-o', 'ConnectTimeout=8', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', '-o', 'StrictHostKeyChecking=accept-new', '--', sshHost] : [userShell(env, exists), '-l'];
   const inner = ['/bin/sh', '-c', 'stty cols "$1" rows "$2"; tty >&3; read -r _ <&3; shift 2; "$@"; echo done >&3', 'sh', String(size(cols, 80, 500)), String(size(rows, 24, 200)), ...program];
   const script = platform === 'darwin' ? ['-q', '/dev/null', ...inner] : ['-qfc', inner.map(quote).join(' '), '/dev/null'];
   return { file: '/bin/sh', args: ['-c', 'cat | script "$@"', 'sh', ...script] };
@@ -34,7 +34,7 @@ function createTerminals({ platform = process.platform, spawnProcess = spawn, ki
     session.buffer = '';
     onData(id, text);
   };
-  const end = (id, session, quiet) => {
+  const end = (id, session, quiet, cause = 'process') => {
     if (sessions.get(id) !== session) return;
     clearTimeout(session.timer); clearTimeout(session.grace); clearTimeout(session.flushTimer);
     const tail = session.decoder.end();
@@ -43,7 +43,7 @@ function createTerminals({ platform = process.platform, spawnProcess = spawn, ki
     else session.buffer = '';
     sessions.delete(id);
     try { killGroup(session.child.pid); } catch {}
-    if (!quiet) onExit(id);
+    if (!quiet) onExit(id, cause);
   };
   return {
     ids: () => [...sessions.keys()],
@@ -92,7 +92,7 @@ function createTerminals({ platform = process.platform, spawnProcess = spawn, ki
       if (session && session.tty === null) session.pending = [cols, rows];
       else if (session?.tty) run('stty', [platform === 'darwin' ? '-f' : '-F', session.tty, 'cols', String(size(cols, 80, 500)), 'rows', String(size(rows, 24, 200))], session.go);
     },
-    kill(id) { const session = sessions.get(id); if (session) end(id, session); },
+    kill(id) { const session = sessions.get(id); if (session) end(id, session, false, 'user'); },
     killAll() { for (const [id, session] of [...sessions]) end(id, session, true); },
     keepOnly(ids) { for (const id of this.ids()) if (!ids.includes(id)) this.kill(id); },
   };
