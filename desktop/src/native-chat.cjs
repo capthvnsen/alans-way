@@ -22,6 +22,7 @@ const QUEUE_MAX_MS = 30 * 60 * 1000, QUEUE_MAX = 200, QUEUE_BYTES = 1048576, QUE
 // was still on its way when we gave up has its row in the history by then.
 const QUEUE_SETTLE_MS = 15000;
 const QUEUE_STATES = new Set(['queued', 'sending', 'failed']);
+const QUEUE_SAVE_ERROR = 'Could not save that message. Check free disk space and try again.';
 // A compaction that has not answered by then is given up on and the message goes as it is.
 const COMPACT_DEADLINE_MS = 120000, STALE_CTX_MS = 60000;
 const CMID = /^[\w-]{8,64}$/, WAIT_CODES = new Set(['unreachable', 'stream_dropped', 'http_409']);
@@ -146,14 +147,24 @@ function createNativeChat({ dir, loadConfig = () => ({}), saveConfig = () => {},
     clearTimeout(queueTimers.get(id)); queueTimers.delete(id);
     try {
       const items = queues.get(id);
-      if (!items?.length) { fs.rmSync(queueFile(id), { force: true }); return; }
-      fs.mkdirSync(queueDir, { recursive: true, mode: 0o700 });
-      writePrivateJson(queueFile(id), JSON.stringify({ sessionId: id, items: items.map(({ localId, ...rest }) => rest) }));
-    } catch {}
+      if (!items?.length) fs.rmSync(queueFile(id), { force: true });
+      else {
+        fs.mkdirSync(queueDir, { recursive: true, mode: 0o700 });
+        writePrivateJson(queueFile(id), JSON.stringify({ sessionId: id, items: items.map(({ localId, ...rest }) => rest) }));
+      }
+      const t = threads.get(id);
+      if (t?.notice === QUEUE_SAVE_ERROR) t.notice = '';
+      return null;
+    } catch (error) { return error; }
+  }
+  function reportQueueWriteFailure(id, failure) {
+    if (!failure) return;
+    thread(id).notice = QUEUE_SAVE_ERROR;
+    notify();
   }
   function saveQueueSoon(id) {
     if (queueTimers.has(id)) return;
-    const timer = setTimeout(() => writeQueue(id), QUEUE_SAVE_MS);
+    const timer = setTimeout(() => reportQueueWriteFailure(id, writeQueue(id)), QUEUE_SAVE_MS);
     timer.unref?.();
     queueTimers.set(id, timer);
   }
@@ -231,7 +242,7 @@ function createNativeChat({ dir, loadConfig = () => ({}), saveConfig = () => {},
         notify();
         return;
       }
-      delete item.create; writeQueue(id); refreshSessions();
+      delete item.create; reportQueueWriteFailure(id, writeQueue(id)); refreshSessions();
     }
     if (item.attempts > 0) {
       // An earlier try may have reached Hermes. Hermes takes no client id on a prompt yet, so history is the only
@@ -260,7 +271,7 @@ function createNativeChat({ dir, loadConfig = () => ({}), saveConfig = () => {},
     if (!item.attempts) item.afterId = t.messages.reduce((top, m) => typeof m.id === 'number' && m.id > top ? m.id : top, 0);
     item.attempts += 1; item.attemptedAt = now();
     setItemState(id, item, 'sending');
-    writeQueue(id);
+    reportQueueWriteFailure(id, writeQueue(id));
     startRun(id, item);
   }
 
@@ -548,7 +559,14 @@ function createNativeChat({ dir, loadConfig = () => ({}), saveConfig = () => {},
       if (items.length >= QUEUE_MAX || items.reduce((n, i) => n + i.text.length, 0) + text.length > QUEUE_BYTES) throw new Error('Too many messages are waiting to send. Wait for them to go, or delete some.');
       const item = { cmid: crypto.randomUUID(), text, createdAt: now(), state: 'queued', attempts: 0, attemptedAt: 0, afterId: 0, ...(create ? { create: true } : {}), ...(compact === false ? { noCompact: true } : {}) };
       queues.set(id, [...items, item]);
-      t.messages = [...t.messages, queuedRow(item)]; t.notice = ''; bump(t); writeQueue(id);
+      const optimistic = queuedRow(item);
+      t.messages = [...t.messages, optimistic]; t.notice = ''; bump(t);
+      if (writeQueue(id)) {
+        if (items.length) queues.set(id, items); else queues.delete(id);
+        t.messages = t.messages.filter((m) => m.id !== optimistic.id);
+        bump(t);
+        throw new Error(QUEUE_SAVE_ERROR);
+      }
       if (create) { sessions = [draftRow(id, item.createdAt), ...sessions].slice(0, MAX_SESSIONS); setActive(id); }
       const s = sessions.find((row) => row.id === id);
       if (s) { s.lastActive = now() / 1000; sessions = [s, ...sessions.filter((row) => row !== s)]; }
@@ -571,7 +589,7 @@ function createNativeChat({ dir, loadConfig = () => ({}), saveConfig = () => {},
       const item = queues.get(id)?.find((i) => i.localId === localId && i.state !== 'sending');
       if (!item) throw new Error('Nothing to cancel.');
       dropItem(id, item, { row: true });
-      writeQueue(id);
+      reportQueueWriteFailure(id, writeQueue(id));
       drain(id); notify();
       return { ok: true };
     },
@@ -708,7 +726,7 @@ function createNativeChat({ dir, loadConfig = () => ({}), saveConfig = () => {},
       if (api) refreshSessions();
     },
     activate() { unread.delete(activeId); notify(); if (!api) return; refreshSessions(); if (activeId) revalidate(activeId); },
-    flush() { persistConfig(); for (const [id, t] of threads) writeCache(id, t); for (const id of [...queueTimers.keys()]) writeQueue(id); },
+    flush() { persistConfig(); for (const [id, t] of threads) writeCache(id, t); for (const id of [...queueTimers.keys()]) reportQueueWriteFailure(id, writeQueue(id)); },
   };
 }
 
