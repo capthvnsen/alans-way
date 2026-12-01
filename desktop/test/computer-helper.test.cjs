@@ -200,8 +200,8 @@ test('a silent helper times out, is killed, and the next request starts fresh', 
   const helper = createHelper({ command: async (kind) => [process.execPath, fake, kind], env, timeoutMs: 300 });
   t.after(() => helper.close());
   await assert.rejects(helper.request({ cmd: 'apps' }), (error) => error.code === 'timeout' && /timed out/.test(error.message));
-  // An action that times out carries the code that maps to "snapshot before retrying".
-  await assert.rejects(helper.request({ cmd: 'act', steps: [] }), (error) => error.code === 'timeout' && /may have executed/.test(error.message));
+  // An action that times out after init may have run, so it is never retried automatically.
+  await assert.rejects(helper.request({ cmd: 'act', steps: [] }), /stopped mid-action.*may have executed/);
   env.FAKE_MODE = 'ok';
   env.FAKE_STARTUP_DELAY_MS = '500';
   assert.equal((await helper.request({ cmd: 'apps', timeoutMs: 10000 })).ok, true);
@@ -215,6 +215,23 @@ test('a helper that cannot start falls back to one process per request', async (
   assert.ok(first.policy.exact.length > 0, 'once mode carries the policy in the request');
   const second = await helper.request({ cmd: 'snapshot', pid: 5 });
   assert.notEqual(first.helper, second.helper, 'every one-shot request is its own process');
+});
+
+test('a helper that never answers init falls back to one-shot mode', async (t) => {
+  const modes = [];
+  const helper = fakeHelper('hang-init', { timeoutMs: 300, command: async kind => { modes.push(kind); return [process.execPath, fake, kind]; } });
+  t.after(() => helper.close());
+  const first = await helper.request({ cmd: 'snapshot', pid: 5 });
+  assert.equal(first.generation, 7);
+  assert.deepEqual(modes, ['serve', 'once']);
+});
+
+test('a timeout after init is not treated as never answered', async (t) => {
+  const modes = [];
+  const helper = fakeHelper('hang', { timeoutMs: 300, command: async kind => { modes.push(kind); return [process.execPath, fake, kind]; } });
+  t.after(() => helper.close());
+  await assert.rejects(helper.request({ cmd: 'act', pid: 5, steps: [{ action: 'click', x: 1, y: 2 }] }), /stopped mid-action/);
+  assert.deepEqual(modes, ['serve'], 'an answered helper is not replaced by one-shot mode');
 });
 
 test('an action is never replayed when the helper dies mid-action', async (t) => {
