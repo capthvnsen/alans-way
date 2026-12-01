@@ -188,7 +188,7 @@ function harness({ onSend } = {}) {
 }
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
-test('origin tags name the lane, including the native label, and repeats are quiet', () => {
+test('lane captions open each same-lane, same-side run and every row keeps an accessible lane name', () => {
   const h = harness();
   h.view.setState(baseState({
     messages: [
@@ -198,12 +198,66 @@ test('origin tags name the lane, including the native label, and repeats are qui
       message('n1', 'native', 'assistant', 'four', 210),
     ],
   }));
+  const rows = h.root.findAll((node) => node.dataset.key);
   const tags = h.root.findAll(hasClass('uc-lane-tag'));
-  assert.deepEqual(tags.map((tag) => tag.textContent), ['Telegram', 'Telegram', 'Hermes', NATIVE_CHAT_LABEL]);
-  assert.equal(tags[0].classList.contains('nc-pill'), true);
-  assert.equal(tags[1].classList.contains('quiet'), true);
-  assert.equal(tags[1].classList.contains('nc-pill'), false);
-  assert.equal(tags[2].classList.contains('nc-pill'), true, 'a lane change earns a full tag again');
+  assert.deepEqual(tags.map((tag) => tag.textContent), ['Telegram', 'Hermes', NATIVE_CHAT_LABEL]);
+  assert.deepEqual(tags.map((tag) => tag.getAttribute('aria-hidden')), ['true', 'true', 'true']);
+  assert.equal(rows[1].findAll(hasClass('uc-lane-tag')).length, 0, 'a repeated lane and side does not caption the second bubble');
+  assert.equal(rows[1].classList.contains('cont'), true, 'the repeated bubble tightens into the run');
+  assert.deepEqual(rows.map((row) => row.findAll(hasClass('sr-only'))[0]?.textContent), [
+    'Telegram message', 'Telegram message', 'Hermes message', `${NATIVE_CHAT_LABEL} message`,
+  ]);
+  h.view.dispose();
+});
+
+test('the Telegram binding line names the bound chat without repeating the bot title', () => {
+  const h = harness();
+  h.view.setState(baseState({
+    telegramBound: true,
+    telegramTitle: 'Alan launch chat',
+    telegramCandidates: [],
+  }));
+  const line = h.root.findAll(hasClass('uc-telegram-line'))[0];
+  const change = h.root.findAll(hasClass('uc-change-telegram'))[0];
+  assert.equal(line.textContent, 'Telegram:Alan launch chatChange');
+  assert.equal(change.classList.contains('hidden'), false);
+  assert.equal(h.root.findAll(hasClass('uc-title')).length, 0, 'the pane does not repeat the bot name under the header pill');
+  h.view.dispose();
+});
+
+test('with no bound Telegram chat and no candidates the binding line says so once', () => {
+  const h = harness();
+  h.view.setState(baseState({ telegramBound: false, telegramCandidates: [] }));
+  const line = h.root.findAll(hasClass('uc-telegram-line'))[0];
+  const picker = h.root.findAll(hasClass('uc-bind'))[0];
+  assert.equal(line.findAll(hasClass('uc-telegram-label'))[0].textContent, 'No Telegram chat found for this server yet.');
+  assert.equal(h.root.findAll(hasClass('uc-change-telegram'))[0].classList.contains('hidden'), true);
+  assert.equal(picker.classList.contains('hidden'), true);
+  h.view.dispose();
+});
+
+test('the Telegram candidate card is keyboard reachable and Escape closes a Change picker', () => {
+  const h = harness();
+  const candidates = [
+    { id: 'telegram-one', title: 'A very long Telegram launch chat title', lastActive: 100 },
+    { id: 'telegram-two', title: 'Support chat', lastActive: 90 },
+  ];
+  h.view.setState(baseState({ telegramBound: true, telegramTitle: 'A very long Telegram launch chat title', telegramCandidates: candidates }));
+  const picker = h.root.findAll(hasClass('uc-bind'))[0];
+  const change = h.root.findAll(hasClass('uc-change-telegram'))[0];
+  assert.equal(picker.classList.contains('hidden'), true);
+
+  change.click();
+  assert.equal(picker.classList.contains('hidden'), false);
+  assert.equal(picker.findAll(hasClass('uc-bind-label'))[0].textContent, 'Which Telegram chat is this bot?');
+  const options = picker.findAll(hasClass('uc-bind-option'));
+  assert.equal(options.length, 2);
+  assert.deepEqual(options.map((option) => option.tabIndex), [0, 0], 'Tab reaches each candidate as a normal button');
+  assert.equal(document.activeElement, options[0], 'Change moves focus into the card');
+
+  picker.dispatchEvent(new FakeEvent('keydown', { key: 'Escape' }));
+  assert.equal(picker.classList.contains('hidden'), true);
+  assert.equal(document.activeElement, change);
   h.view.dispose();
 });
 
@@ -259,7 +313,7 @@ test('choosing a picker lane reports it, and a composer send goes out on the cho
 test('a running reply shows Stop, keeps the draft editable, and does not send', () => {
   const h = harness();
   h.view.setState(baseState({
-    sendVia: 'hermes-desktop',
+    sendVia: '',
     lanes: lanes({ 'hermes-desktop': { health: 'live', sendable: false, reason: 'Wait for the reply, or stop it, before sending again.' } }),
     streaming: { lane: 'hermes-desktop', text: 'working' },
   }));
@@ -269,6 +323,7 @@ test('a running reply shows Stop, keeps the draft editable, and does not send', 
   assert.equal(send.classList.contains('hidden'), true);
   assert.equal(stop.classList.contains('hidden'), false);
   assert.equal(h.textarea.disabled, false, 'the typed draft stays editable while the reply runs');
+  assert.equal(h.viaButton.textContent, 'via Hermes', 'the composer keeps the streaming lane name');
 
   h.textarea.value = 'typed while busy';
   h.textarea.dispatchEvent(new FakeEvent('input'));

@@ -5,6 +5,7 @@
 // step inside a flow runs through the host's own per-step path, so the commit
 // gate and origin checks apply to it exactly as to a single action.
 const { refsSource } = require('./browser-page.cjs');
+const { looksLikeCommit, isActionUrl, isReadOnlyScript, READ_ONLY_CDP, DEFERRED } = require('./commit-patterns.cjs');
 
 const FLOW_ACTIONS = new Set(['if', 'repeat']);
 const MAX_INNER = 10, MAX_ROUNDS = 20, DEFAULT_ROUNDS = 10, MAX_LEAVES = 60, MAX_TEXT = 2000;
@@ -40,8 +41,65 @@ function validate(step) {
   }
   return step;
 }
-// Refuse a malformed flow step anywhere in the batch before the first step runs.
-const validateBatch = (steps) => { for (const s of steps) if (s && FLOW_ACTIONS.has(s.action)) validate(s); };
+const FLOW_APPROVAL_ADVICE = 'An action inside if or repeat cannot use an approval. Move any consequential action out of the flow step to the top level of the batch, where approval works.';
+const COMMIT_INPUT = new Set(['click', 'double_click', 'right_click', 'drag', 'select']);
+function pressRisk(step) {
+  if (step.action !== 'press' || typeof step.key !== 'string') return null;
+  const key = ({ Return: 'Enter', Space: ' ' })[step.key] || step.key;
+  return key === 'Enter' || key === ' ' || key === '\r' || key === '\n' ? 'uncertain' : null;
+}
+function scriptRisk(source) {
+  if (typeof source !== 'string' || !source || isReadOnlyScript(source)) return null;
+  return DEFERRED.test(source) || /javascript:/i.test(source) ? 'certain' : 'uncertain';
+}
+// Statically provable commit risks are refused in every batch. Whether the
+// others are consequential depends on the live control or page, so they are
+// refused only when the batch carries an approval they cannot use; otherwise
+// the commit gate itself remains the last check.
+function innerRisk(step) {
+  if (COMMIT_INPUT.has(step.action)) {
+    if (typeof step.name === 'string' && looksLikeCommit(step.name)) return 'certain';
+    return 'uncertain';
+  }
+  const pressed = pressRisk(step);
+  if (pressed) return pressed;
+  if (step.action === 'eval') return scriptRisk(String(step.code || ''));
+  if (step.action === 'navigate') return typeof step.url === 'string' && isActionUrl(step.url) ? 'certain' : null;
+  if (step.action === 'reload') return 'uncertain';
+  if (step.action !== 'cdp') return null;
+  const method = String(step.method || '');
+  if (method === 'Page.reload') return 'uncertain';
+  if (method === 'Page.navigate') return typeof step.params?.url === 'string' && isActionUrl(step.params.url) ? 'certain' : null;
+  if (!method || READ_ONLY_CDP.test(method)) return null;
+  if (/^(?:Runtime|DOM)\./.test(method) && scriptRisk(JSON.stringify(step.params || {})) === 'certain') return 'certain';
+  return 'uncertain';
+}
+function flowRisk(step) {
+  let risk = null;
+  for (const inner of [...(step.then || []), ...(step.else || []), ...(step.steps || [])]) {
+    const r = inner && typeof inner === 'object' ? innerRisk(inner) : null;
+    if (r === 'certain') return r;
+    if (r) risk = r;
+  }
+  return risk;
+}
+// Refuse a malformed or approval-unsafe flow step anywhere in the batch before the first step runs.
+const validateBatch = (steps, { approved = false } = {}) => {
+  for (const s of steps) if (s && FLOW_ACTIONS.has(s.action)) {
+    validate(s);
+    const risk = flowRisk(s);
+    if (risk === 'certain' || (approved && risk === 'uncertain')) throw bad(FLOW_APPROVAL_ADVICE);
+  }
+};
+// Inside a flow, repeating with commit cannot work: the approval belongs to a
+// top-level batch step. Replace that now-false instruction with the way out.
+function flowApprovalError(error) {
+  const message = error && error.message || '';
+  if (!/^commit_required:/.test(message) || message.includes(FLOW_APPROVAL_ADVICE)) return error;
+  const repeat = message.indexOf(' Repeat the call with commit:');
+  error.message = `${repeat >= 0 ? message.slice(0, repeat) : message} ${FLOW_APPROVAL_ADVICE}`;
+  return error;
+}
 
 // One batch shares a step budget and the host's wall-clock budget.
 function context(budgetMs, now = Date.now) {
@@ -134,4 +192,4 @@ async function run(step, { ctx, leaf, test, before = () => {}, settleMs = 400, a
   return { iterations: rounds, results: last, ...(clicked ? { clicked } : {}) };
 }
 
-module.exports = { FLOW_ACTIONS, validate, validateBatch, context, conditionExpression, waitFor, run, hasInput, MAX_LEAVES };
+module.exports = { FLOW_ACTIONS, validate, validateBatch, context, conditionExpression, waitFor, run, hasInput, flowApprovalError, MAX_LEAVES };

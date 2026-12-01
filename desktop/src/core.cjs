@@ -414,6 +414,31 @@ function errorMessage(error) {
   return message ? String(message) : 'Request failed.';
 }
 
+const TAB_UNRESPONSIVE_MESSAGE = 'This tab stopped responding. Close it and open a new tab.';
+const tabUnresponsiveError = () => Object.assign(new Error(TAB_UNRESPONSIVE_MESSAGE), { status: 503, code: 'tab_unresponsive' });
+function requireResponsiveTab(tab) {
+  if (tab.unresponsive) throw tabUnresponsiveError();
+}
+
+function markUnresponsiveTab(tab) {
+  if (tab.unresponsive) return;
+  tab.unresponsive = true;
+  tab.refs?.clear();
+  tab.snapshotStamp = null; tab.scan = null; tab.lastRead = null;
+  tab.generation = (tab.generation || 0) + 1;
+}
+async function evaluateForTab(tab, execute, expression) {
+  requireResponsiveTab(tab);
+  try { return await execute(expression); }
+  catch (error) {
+    if (/^Browser command timed out\./.test(errorMessage(error))) {
+      markUnresponsiveTab(tab);
+      throw tabUnresponsiveError();
+    }
+    throw error;
+  }
+}
+
 // An agent tab answers a JS dialog at once: an alert or the leave-page prompt
 // is accepted, and a confirm or prompt guards a decision, so it is dismissed
 // unless the action that raised it said how to answer (dialog: {accept, text}).
@@ -436,4 +461,4 @@ function hostShouldReload(mtime, started, inFlight) {
   return inFlight === 0 && Number(mtime) > Number(started);
 }
 
-module.exports = { readCapped, pageReadFailure, normalizeUrl, agentPageUrl, agentHostBarrier, faviconTarget, faviconQueue, redactTabForBot, cdpMethodError, parseRemoteUrl, isSshTarget, normalizeHost, requireActor, requireAgentRead, requireAgentClaim, takeoverDelay, reviewedHandoff, continuedOnVm, isAuthorized, sanitizeBots, retargetMissingTab, needsContinuedEpoch, hostShouldReload, errorMessage, followVmRemoteUrl, HANDBACK_REASONS, HANDBACK_MS, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, viewerUrl, cdpChallengeSafe };
+module.exports = { pageReadFailure, readCapped, normalizeUrl, agentPageUrl, agentHostBarrier, faviconTarget, faviconQueue, redactTabForBot, cdpMethodError, parseRemoteUrl, isSshTarget, normalizeHost, requireActor, requireAgentRead, requireAgentClaim, takeoverDelay, reviewedHandoff, continuedOnVm, isAuthorized, sanitizeBots, retargetMissingTab, needsContinuedEpoch, hostShouldReload, errorMessage, TAB_UNRESPONSIVE_MESSAGE, tabUnresponsiveError, requireResponsiveTab, markUnresponsiveTab, evaluateForTab, followVmRemoteUrl, HANDBACK_REASONS, HANDBACK_MS, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, viewerUrl, cdpChallengeSafe };
