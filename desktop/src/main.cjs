@@ -17,7 +17,7 @@ const { pathToFileURL, fileURLToPath } = require('node:url');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const { spawn, execFileSync } = require('node:child_process');
-const { readCapped, normalizeUrl, agentPageUrl, agentHostBarrier, faviconTarget, faviconQueue, redactTabForBot, continuedOnVm, cdpMethodError, parseRemoteUrl, isSshTarget, normalizeHost, requireActor: requireActorCore, requireAgentRead, requireAgentClaim, takeoverDelay, reviewedHandoff, isAuthorized, sanitizeBots, errorMessage, TAB_UNRESPONSIVE_MESSAGE, requireResponsiveTab, followVmRemoteUrl, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, cdpChallengeSafe } = require('./core.cjs');
+const { pageReadFailure, readCapped, normalizeUrl, agentPageUrl, agentHostBarrier, faviconTarget, faviconQueue, redactTabForBot, continuedOnVm, cdpMethodError, parseRemoteUrl, isSshTarget, normalizeHost, requireActor: requireActorCore, requireAgentRead, requireAgentClaim, takeoverDelay, reviewedHandoff, isAuthorized, sanitizeBots, errorMessage, TAB_UNRESPONSIVE_MESSAGE, requireResponsiveTab, followVmRemoteUrl, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, cdpChallengeSafe } = require('./core.cjs');
 const { createAvatarStore, AVATAR_SCHEME } = require('./avatar-store.cjs');
 const { sameOriginWindow, queueWithDeadline, resolveChatSurface, usableSurfaces, surfaceForBot, inboxRow, canvasStripTabs, keepBots, writePrivateJson, normalizePreferences, coalesce, createSaver, createRetry, hostAllowed, fileUrlMatches, linuxTrayUsable, pollTier, watchChange, tailscaleSshHost, tailscaleSshHostAsync, createPointerFeed } = require('./shell-support.cjs');
 const { buildAgentPrompt } = require('./agent-prompt.cjs');
@@ -190,7 +190,7 @@ const WEBAPP_PREFERENCES = { partition: WEBAPP_PARTITION, navigateOnDragDrop: fa
 // settings are canvasTab values like the rest, but the strip shows their tab only while one is open (canvasStripTabs).
 const CANVAS_PAGES = { artifacts: '#/artifacts', cron: '#/cron', settings: '#/settings' };
 const CANVAS_TABS = ['browser', 'screen', 'terminal', ...Object.keys(CANVAS_PAGES)];
-let cloudError = '', cloudComputer = null, cloudPollAbort = null, modelAuthChild = null;
+let cloudError = '', cloudComputer = null, cloudPollAbort = null, modelAuthChild = null, modelAuthGeneration = 0, modelAuthInvalidatedGeneration = 0, modelAuthInvalidDetail = '';
 const tabs = new Map();
 vaultLock.setPeers(() => tabs.values());
 const vpsTabs = new Map();
@@ -471,7 +471,7 @@ const shownTabId = () => shownCanvas() === 'browser' ? activeTabId : '';
 // One shell per bot (key '_' with none selected), run on the saved agent server when there is one. Only showCanvas and the
 // terminal IPC below reach it, and both are driven by the Workspace window itself: no bot, tab, API or MCP call can.
 let terminalNote = '';
-const terminals = createTerminals({ onData: (id, data) => { if (win && !win.isDestroyed()) win.webContents.send('terminal:data', id, data); }, onExit: (id) => { if (win && !win.isDestroyed()) win.webContents.send('terminal:exit', id); broadcast(); } });
+const terminals = createTerminals({ onData: (id, data) => { if (win && !win.isDestroyed()) win.webContents.send('terminal:data', id, data); }, onExit: (id, cause) => { if (win && !win.isDestroyed()) win.webContents.send('terminal:exit', id, cause); broadcast(); } });
 process.on('exit', () => terminals.killAll());
 const terminalKey = () => prefs.selectedBotId || '_';
 function startTerminal(cols, rows) {
@@ -1924,7 +1924,11 @@ async function cloudWriteEnv(host, key, value, tokenedProfiles) {
     if (setup.code !== 0) return { ok: false, detail: 'The bot token was saved, but workspace browser setup failed. Check the computer setup and try again.' };
   }
   const status = await sshRun(host, 'supervisorctl status 2>/dev/null');
-  await sshRun(host, cloudModel.gatewayRestartCommand(status.out), { timeoutMs: 30000 });
+  const restart = await sshRun(host, cloudModel.gatewayRestartCommand(status.out), { timeoutMs: 30000 });
+  if (restart.code !== 0) {
+    const saved = key === 'TELEGRAM_BOT_TOKEN' ? 'The bot token was saved' : 'The key was saved';
+    return { ok: false, detail: `${saved}, but the agent could not be restarted. Restart Hermes on the server, or run setup again.` };
+  }
   return { ok: true, profile };
 }
 // Minted or pasted, a good bot token finishes the wizard the same way: write
@@ -2188,6 +2192,7 @@ async function cloudConnectOnce(diyHost, pending) {
     const model = await cloudKeepServerModel();
     if (!current() || model.cancelled) return cancelled;
     if (cloud.model === 'existing') delete cloud.model;
+    cloudError = '';
     savePreferences();
     return { stage: 'done', ok: true, existingModel: model.existingModel, detail: `Connected to ${sshHost}. ${model.detail}` };
   }
@@ -2963,30 +2968,68 @@ function registerIpc() {
         // The OAuth flow prints a URL once; it opens in the user's browser here
         // while the remote waits, and cloud-model-check polls for the result.
         if (!isSshTarget(host)) throw new Error(sshTargetRefusal(host, 'the server'));
-        if (!modelAuthChild) {
-          modelAuthChild = spawn('ssh', [...TAILNET_SSH_OPTIONS, '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=accept-new', host, posixCommand(cloudModel.authLoginCommand())], { windowsHide: true });
-          let seen = '', opened = false;
-          const feed = (chunk) => {
-            seen = (seen + chunk).slice(-20000);
-            const url = cloudModel.extractAuthUrl(seen);
-            if (url && !opened) { opened = true; shell.openExternal(url).catch(() => {}); }
-            try { if (win && !win.isDestroyed()) win.webContents.send('workspace:cloud-log', String(chunk)); } catch {}
-          };
-          modelAuthChild.stdout.on('data', feed);
-          modelAuthChild.stderr.on('data', feed);
-          const clear = () => { modelAuthChild = null; };
-          modelAuthChild.on('close', clear);
-          modelAuthChild.on('error', clear);
+        if (modelAuthChild) {
+          const old = modelAuthChild;
+          modelAuthChild = null;
+          clearTimeout(old.timeout);
+          modelAuthInvalidatedGeneration = Math.max(modelAuthInvalidatedGeneration, old.generation);
+          modelAuthInvalidDetail = 'That sign-in was replaced. Start it again.';
+          try { old.child.kill(); } catch {}
         }
-        return { done: false, detail: 'The sign-in page opened in your browser. Finish it there, then check again.' };
+        const generation = ++modelAuthGeneration;
+        const child = spawn('ssh', [...TAILNET_SSH_OPTIONS, '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=accept-new', host, posixCommand(cloudModel.authLoginCommand())], { windowsHide: true });
+        const auth = { child, generation, timeout: null };
+        modelAuthChild = auth;
+        auth.timeout = setTimeout(() => {
+          if (modelAuthChild !== auth) return;
+          modelAuthChild = null;
+          modelAuthInvalidatedGeneration = Math.max(modelAuthInvalidatedGeneration, generation);
+          modelAuthInvalidDetail = 'The sign-in timed out. Start it again.';
+          try { child.kill(); } catch {}
+        }, 10 * 60 * 1000);
+        auth.timeout.unref?.();
+        let seen = '', opened = false;
+        const feed = (chunk) => {
+          seen = (seen + chunk).slice(-20000);
+          const url = cloudModel.extractAuthUrl(seen);
+          if (url && !opened) { opened = true; shell.openExternal(url).catch(() => {}); }
+          try { if (win && !win.isDestroyed()) win.webContents.send('workspace:cloud-log', String(chunk)); } catch {}
+        };
+        child.stdout.on('data', feed);
+        child.stderr.on('data', feed);
+        const clear = () => { clearTimeout(auth.timeout); if (modelAuthChild === auth) modelAuthChild = null; };
+        child.on('close', clear);
+        child.on('error', clear);
+        return { done: false, generation, detail: 'The sign-in page opened in your browser. Finish it there, then check again.' };
+      }
+      case 'cloud-model-cancel': {
+        const generation = Number(value.generation);
+        const active = modelAuthChild && (!Number.isFinite(generation) || modelAuthChild.generation === generation) ? modelAuthChild : null;
+        const invalidated = Number.isFinite(generation) && generation > 0 ? generation : active?.generation;
+        if (invalidated) {
+          modelAuthInvalidatedGeneration = Math.max(modelAuthInvalidatedGeneration, invalidated);
+          modelAuthInvalidDetail = 'The sign-in was cancelled. Start it again if you want to use your subscription.';
+        }
+        if (active) {
+          if (modelAuthChild === active) modelAuthChild = null;
+          clearTimeout(active.timeout);
+          try { active.child.kill(); } catch {}
+        }
+        return { done: false, detail: 'Sign-in cancelled.' };
       }
       case 'cloud-model-check': {
         const host = (prefs.vpsBrowser?.sshHost || '').trim();
         if (!host) throw new Error('Connect to the computer first.');
+        const generation = Number(value.generation);
+        if (Number.isFinite(generation) && generation > 0) {
+          if (generation <= modelAuthInvalidatedGeneration) return { done: false, detail: modelAuthInvalidDetail || 'That sign-in is no longer active. Start it again.' };
+          if (generation !== modelAuthGeneration) return { done: false, detail: 'That sign-in was replaced. Start it again.' };
+        } else if (modelAuthGeneration) return { done: false, detail: 'Start the sign-in again from this window.' };
         const status = await sshRun(host, 'hermes auth status anthropic 2>/dev/null');
         if (!cloudModel.authLoggedIn(status.out)) return { done: false, detail: 'Still waiting for the sign-in to finish.' };
         const supervisor = await sshRun(host, 'supervisorctl status 2>/dev/null');
-        await sshRun(host, cloudModel.gatewayRestartCommand(supervisor.out), { timeoutMs: 30000 });
+        const restart = await sshRun(host, cloudModel.gatewayRestartCommand(supervisor.out), { timeoutMs: 30000 });
+        if (restart.code !== 0) return { done: false, detail: 'The sign-in was saved, but the agent could not be restarted. Restart Hermes on the server, or run setup again.' };
         prefs.cloud = { ...(prefs.cloud || {}), model: 'subscription' };
         const next = nextCloudStep(prefs, 'model');
         if (next === 'done') { prefs.cloud.step = 'done'; prefs.onboarded = true; } else setCloudStep(prefs, next);
@@ -3363,7 +3406,8 @@ async function performStep(tab, body, botId, depth, isAborted) {
   }
   if (body.action === 'batch') {
     if (depth > 0) throw Object.assign(new Error('Batches cannot nest.'), { status: 400 });
-    const steps = Array.isArray(body.steps) ? body.steps.slice(0, 25) : [];
+    const steps = Array.isArray(body.steps) ? body.steps : [];
+    if (steps.length > 25) throw Object.assign(new Error('A batch can hold at most 25 steps; split it.'), { status: 400 });
     if (!steps.length) throw Object.assign(new Error('batch needs a non-empty steps array (max 25).'), { status: 400 });
     try { batchFlow.validateBatch(steps); } catch (error) { throw Object.assign(error, { status: 400 }); }
     // Takeover validates just the first step, with the batch's approval mark.
@@ -3405,10 +3449,13 @@ async function performStep(tab, body, botId, depth, isAborted) {
     // A read step is the model's own baseline, so it must not plant the doc
     // marker: on a fresh document the missing marker is what lets the final
     // effect report the navigation it observed.
-    const data = await cachedSnapshot(code => { requireActor(tab, botId, body.epoch, true, overseer); return readJs(wc, code, 12000); }, { maxChars, maxElements: 0, elementMs: 5, mark: false, ...vaultLock.readOptions(tab) }).catch(() => null);
+    let data;
+    try { data = await cachedSnapshot(code => { requireActor(tab, botId, body.epoch, true, overseer); return readJs(wc, code, 12000); }, { maxChars, maxElements: 0, elementMs: 5, mark: false, ...vaultLock.readOptions(tab) }); }
+    catch (error) { if (error?.status === 409) throw error; throw pageReadFailure(); }
     requireActor(tab, botId, body.epoch, true, overseer);
-    if (data) { tab.lastRead = data.sameDoc === false ? null : lastReadOf(data); tab.docMarked = tab.docMarked || data.sameDoc === true; }
-    return finish({ text: (data && typeof data.text === 'string' ? data.text : ''), dispatched: true });
+    if (!data || typeof data.text !== 'string') throw pageReadFailure();
+    tab.lastRead = data.sameDoc === false ? null : lastReadOf(data); tab.docMarked = tab.docMarked || data.sameDoc === true;
+    return finish({ text: data.text, dispatched: true });
   }
   if (body.action === 'eval') {
     const code = String(body.code || '');
@@ -3584,10 +3631,12 @@ async function performStep(tab, body, botId, depth, isAborted) {
     await agentInput.clear(tab);
     requireActor(tab, botId, body.epoch, true, overseer);
     const history = wc.navigationHistory;
-    const go = body.action === 'back' ? history.canGoBack() && (() => history.goBack())
-      : body.action === 'forward' ? history.canGoForward() && (() => history.goForward())
+    if (body.action === 'back' && !history.canGoBack()) throw Object.assign(new Error("Cannot go back: no earlier page in this tab's history."), { status: 400 });
+    if (body.action === 'forward' && !history.canGoForward()) throw Object.assign(new Error("Cannot go forward: no later page in this tab's history."), { status: 400 });
+    const go = body.action === 'back' ? () => history.goBack()
+      : body.action === 'forward' ? () => history.goForward()
       : () => reloadBrowserPage(tab);
-    if (go) didNavigate = await settleNavigation(wc, go);
+    didNavigate = await settleNavigation(wc, go);
     // History entries predate the address check, so a back/forward/reload can
     // land on one. will-navigate covers the cases Electron emits it for.
     if (tab.controller === 'agent') {
@@ -4356,7 +4405,7 @@ else {
     },
     quit: () => app.quit(),
     exit: code => app.exit(code),
-    teardown: () => { isQuitting = true; sshForward.stop(); hostComputer?.close(); try { modelAuthChild?.kill(); } catch {} pointerFeed?.stop(); clearTimeout(activityTimer); clearInterval(idleTimer); clearInterval(captchaTimer); clearTimeout(onlineTimer); clearTimeout(vpsTimer); clearInterval(vpsMirrorTimer); clearTimeout(vpsMirrorDebounce); prefsSaver.flush(); nativeChat?.flush(); tray?.destroy(); apiServer?.close(); },
+    teardown: () => { isQuitting = true; sshForward.stop(); hostComputer?.close(); try { clearTimeout(modelAuthChild?.timeout); modelAuthChild?.child.kill(); } catch {} pointerFeed?.stop(); clearTimeout(activityTimer); clearInterval(idleTimer); clearInterval(captchaTimer); clearTimeout(onlineTimer); clearTimeout(vpsTimer); clearInterval(vpsMirrorTimer); clearTimeout(vpsMirrorDebounce); prefsSaver.flush(); nativeChat?.flush(); tray?.destroy(); apiServer?.close(); },
     onSaveError: error => logError('browser-save', error),
     onTeardownError: error => logError('quit-teardown', error),
   });

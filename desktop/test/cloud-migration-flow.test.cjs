@@ -21,6 +21,7 @@ function fixture(cloud, { sshRun, sshWrite, telegramView = null, openBot = async
   const saved = [];
   const context = vm.createContext({
     ...onboarding, prefs, sshRun, sshWrite, profileInventoryCommand: require('../src/env-write.cjs').profileInventoryCommand,
+    modelAuthChild: null, modelAuthGeneration: 0, modelAuthInvalidatedGeneration: 0, modelAuthInvalidDetail: '',
     cloudModel: require('../src/cloud-model.cjs'), cloudTelegram: require('../src/cloud-telegram.cjs'),
     cloudConnect: require('../src/cloud-connect.cjs'), telegramView, broadcast() {}, readPreferences: () => prefs, cloudMigrate, cloudComputer: null, cloudError: '',
     cloudClaim: { apiBase: () => 'https://cloud.example' },

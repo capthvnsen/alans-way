@@ -25,7 +25,7 @@ contextBridge.exposeInMainWorld('terminal', {
   resize: (id, cols, rows) => ipcRenderer.send('terminal:resize', id, cols, rows),
   kill: (id) => ipcRenderer.send('terminal:kill', id),
   onData: (callback) => { ipcRenderer.on('terminal:data', (_event, id, data) => callback(id, data)); },
-  onExit: (callback) => { ipcRenderer.on('terminal:exit', (_event, id) => callback(id)); },
+  onExit: (callback) => { ipcRenderer.on('terminal:exit', (_event, id, cause) => callback(id, cause)); },
 });
 // Native Hermes chat: state + allowlisted commands only. No credentials,
 // sockets, or arbitrary RPC names cross this bridge.
