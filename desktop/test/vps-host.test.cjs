@@ -73,10 +73,11 @@ function stubEvaluate(pages, sessionId, expression, viewport) {
   // Like a page, a document numbers its control after the tab's seed and keeps that ref.
   const seed = Number((/"seed":(\d+)/.exec(expression) || [])[1] || 0);
   if (expression.includes('hw.snapshotReader')) {
+    if (page.failReads) return { __error: 'Execution context was destroyed.' };
     if (!expression.includes('items.push') && !page.reader) return { readerMissing: true };
     page.reader = true;
     page.ref ||= `e${seed + 1}`;
-    return { title: page.title, url: page.url, text: 'stub page text',
+    return { title: page.title, url: page.url, text: page.text ?? 'stub page text',
       elements: [{ ref: page.ref, role: 'button', name: 'Stub button', type: '', value: '', href: '', disabled: false }], seq: Number(page.ref.slice(1)),
       viewport: { width: 900, height: 700, deviceScaleFactor: 1 }, iframes: [] };
   }
@@ -118,7 +119,10 @@ function createStubCdp() {
       case 'Network.getCookies': return { cookies: server.cookies };
       case 'Page.captureScreenshot': return { data: PNG };
       case 'Page.getNavigationHistory': return { currentIndex: 0, entries: [] };
-      case 'Runtime.evaluate': return { result: { value: stubEvaluate(pages, sessionId, params.expression, server.viewport) } };
+      case 'Runtime.evaluate': {
+        const value = stubEvaluate(pages, sessionId, params.expression, server.viewport);
+        return value?.__error ? { __error: value.__error } : { result: { value } };
+      }
       default: return {};
     }
   };
@@ -130,6 +134,7 @@ function createStubCdp() {
   });
   server.calls = [];
   server.cookies = [];
+  server.pages = pages;
   server.pause = (matches) => {
     let entered, release;
     const gate = { matches, entered: new Promise(resolve => { entered = resolve; }), released: new Promise(resolve => { release = resolve; }), release };
@@ -609,6 +614,20 @@ test('the cdp action refuses cookie, storage, fetch and script-injection methods
   }
   const allowed = await api(`/v1/tabs/${tab.id}/actions`, 'POST', { action: 'cdp', method: 'Emulation.setTouchEmulationEnabled', params: { enabled: false }, epoch: tab.epoch });
   assert.equal(allowed.status, 200);
+});
+
+test('a failed read is a tool error; only a truly empty page reads empty', async () => {
+  const tab = (await api('/v1/tabs', 'POST', { url: 'http://read-failure.example/' })).data;
+  const page = main.stub.pages.get(`stub-session-${tab.targetId}`);
+  page.failReads = true;
+  const failed = await api(`/v1/tabs/${tab.id}/actions`, 'POST', { action: 'read', epoch: tab.epoch });
+  assert.equal(failed.status, 503);
+  assert.equal(failed.data.error, 'The page could not be read. Retry the read, or close and reopen the tab.');
+  page.failReads = false;
+  page.text = '';
+  const empty = await api(`/v1/tabs/${tab.id}/actions`, 'POST', { action: 'read', epoch: tab.epoch });
+  assert.equal(empty.status, 200);
+  assert.equal(empty.data.text, '', 'a successful read of an empty page still carries empty text');
 });
 
 test('a batch over 25 steps is refused before any step runs', async () => {

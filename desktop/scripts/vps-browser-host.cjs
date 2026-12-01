@@ -9,7 +9,7 @@ const fs = require('node:fs'),
   crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { CDP, AGENT_BROWSER_FLAGS, screenshotClip } = require('../src/cdp.cjs');
-const { normalizeUrl, agentPageUrl, redactTabForBot, cdpMethodError, normalizeHost, requireActor, requireAgentRead, requireAgentClaim, reviewedHandoff, isAuthorized, hostShouldReload, errorMessage, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, cdpChallengeSafe, viewerUrl } = require('../src/core.cjs');
+const { normalizeUrl, agentPageUrl, pageReadFailure, redactTabForBot, cdpMethodError, normalizeHost, requireActor, requireAgentRead, requireAgentClaim, reviewedHandoff, isAuthorized, hostShouldReload, errorMessage, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, cdpChallengeSafe, viewerUrl } = require('../src/core.cjs');
 const agentInputModule = require('../src/agent-input.cjs');
 const { isReadOnlyScript } = require('../src/commit-patterns.cjs');
 const batchFlow = require('../src/batch-flow.cjs');
@@ -563,10 +563,13 @@ async function serve() {
       // A read step is the model's own baseline, so it must not plant the doc
       // marker: on a fresh document the missing marker is what lets the final
       // effect report the navigation it observed.
-      const data = await cachedSnapshot(code => { requireActor(tab, botId, body.epoch, true, overseer); return wc.executeJavaScript(code); }, { maxChars, maxElements: 0, elementMs: 5, mark: false }).catch(() => null);
+      let data;
+      try { data = await cachedSnapshot(code => { requireActor(tab, botId, body.epoch, true, overseer); return wc.executeJavaScript(code); }, { maxChars, maxElements: 0, elementMs: 5, mark: false }); }
+      catch (error) { if (error?.status === 409) throw error; throw pageReadFailure(); }
       requireActor(tab, botId, body.epoch, true, overseer);
-      if (data) { tab.lastRead = data.sameDoc === false ? null : lastReadOf(data); tab.docMarked = tab.docMarked || data.sameDoc === true; }
-      return finish({ text: (data && typeof data.text === 'string' ? data.text : ''), dispatched: true });
+      if (!data || typeof data.text !== 'string') throw pageReadFailure();
+      tab.lastRead = data.sameDoc === false ? null : lastReadOf(data); tab.docMarked = tab.docMarked || data.sameDoc === true;
+      return finish({ text: data.text, dispatched: true });
     }
     if (body.action === 'eval') {
       const code = String(body.code || '');
