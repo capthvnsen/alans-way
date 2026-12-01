@@ -311,12 +311,15 @@ let pollTier = 'active';
 const pollDelay = { active: 2500, idle: 5000 };
 function schedulePoll() {
   clearTimeout(timer);
+  clearInterval(heartbeat);
+  heartbeat = undefined;
   if (pollTier === 'hidden') return;
   timer = setTimeout(async () => { await sync(); schedulePoll(); }, pollDelay[pollTier]);
+  heartbeat = setInterval(publishActivityAvailability, 2500);
 }
 window.addEventListener('DOMContentLoaded', () => {
   const style = document.createElement('style'); style.textContent = CSS; document.head.appendChild(style);
-  sync(); schedulePoll(); heartbeat = setInterval(publishActivityAvailability, 2500);
+  sync(); schedulePoll();
 });
 ipcRenderer.on('workspace:poll-tier', (_event, tier) => { pollTier = tier in pollDelay || tier === 'hidden' ? tier : 'active'; schedulePoll(); if (pollTier !== 'hidden') sync(); });
 ipcRenderer.on('telegram:poll', sync);

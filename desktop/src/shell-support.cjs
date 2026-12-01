@@ -157,6 +157,41 @@ function pollTier({ visible, minimized, focused }) {
   return focused ? 'active' : 'idle';
 }
 
+function createFeaturePoller({ configured, run, delay, immediate = true, timers = {} }) {
+  const setTimer = timers.setTimeout || setTimeout;
+  const clearTimer = timers.clearTimeout || clearTimeout;
+  const delayMs = () => typeof delay === 'function' ? delay() : delay;
+  let timer, active = false;
+  function schedule() {
+    timer = setTimer(tick, delayMs());
+    timer?.unref?.();
+  }
+  async function tick() {
+    timer = undefined;
+    if (!active || !configured()) { active = false; return; }
+    try { await run(); } catch {}
+    if (!active || !configured()) { active = false; return; }
+    schedule();
+  }
+  function stop() {
+    active = false;
+    if (timer) clearTimer(timer);
+    timer = undefined;
+  }
+  return {
+    sync() {
+      if (!configured()) { stop(); return; }
+      if (active) return;
+      active = true;
+      if (immediate) void tick();
+      else schedule();
+    },
+    stop,
+    get running() { return active; },
+    get waiting() { return !!timer; },
+  };
+}
+
 // Reads a page signal, waits, reads again, and calls onStuck if it did not move.
 async function watchChange({ read, delayMs, onStuck }) {
   try {
@@ -285,4 +320,4 @@ function createPointerFeed({ activeMs = 50, idleMs = 100, stillAfterMs = 2500, n
   };
 }
 
-module.exports = { sameOriginWindow, queueWithDeadline, resolveChatSurface, usableSurfaces, surfaceForBot, inboxRow, canvasStripTabs, keepBots, plainLine, writePrivateJson, normalizePreferences, coalesce, createSaver, createRetry, hostAllowed, fileUrlMatches, linuxTrayUsable, pollTier, watchChange, tailscaleSshHost, tailscaleSshHostAsync, createPointerFeed };
+module.exports = { sameOriginWindow, queueWithDeadline, resolveChatSurface, usableSurfaces, surfaceForBot, inboxRow, canvasStripTabs, keepBots, plainLine, writePrivateJson, normalizePreferences, coalesce, createSaver, createRetry, hostAllowed, fileUrlMatches, linuxTrayUsable, pollTier, watchChange, tailscaleSshHost, tailscaleSshHostAsync, createPointerFeed, createFeaturePoller };
