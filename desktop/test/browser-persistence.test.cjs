@@ -111,6 +111,49 @@ test('a popup opened while a bot controls a user tab is attributed to that bot t
   assert.equal(created.controller, 'agent');
 });
 
+test('same-name agent downloads reserve distinct paths until each download ends', () => {
+  const { EventEmitter } = require('node:events');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'agent-downloads-'));
+  try {
+    const source = {};
+    const agent = { controller: 'agent', view: { webContents: source } };
+    const context = vm.createContext({
+      tabs: new Map([['agent', agent]]), app: { getPath: () => dir }, fs, path,
+      pickDownloadPath: require('../src/download-store.cjs').pickDownloadPath,
+    });
+    vm.runInContext(section('const agentDownloadPaths = new Set();', 'const DOWNLOAD_WAIT_MS'), context);
+    const download = () => {
+      const item = new EventEmitter();
+      item.getFilename = () => 'report.pdf';
+      item.getReceivedBytes = () => 0;
+      item.setSavePath = target => { item.savePath = target; };
+      return item;
+    };
+    const first = download(), second = download();
+    context.trackAgentDownload(first, source);
+    context.trackAgentDownload(second, source);
+    const base = path.join(dir, 'report.pdf');
+    const copy = path.join(dir, 'report (1).pdf');
+    assert.equal(first.savePath, base);
+    assert.equal(second.savePath, copy);
+    first.emit('done', {}, 'completed');
+    const third = download();
+    context.trackAgentDownload(third, source);
+    assert.equal(third.savePath, base, 'completion releases the base name while no file exists');
+    third.emit('done', {}, 'completed');
+    fs.writeFileSync(base, 'finished');
+    const fourth = download();
+    context.trackAgentDownload(fourth, source);
+    assert.equal(fourth.savePath, path.join(dir, 'report (2).pdf'), 'an existing file and a live reservation are both taken');
+    fourth.emit('destroyed');
+    const fifth = download();
+    context.trackAgentDownload(fifth, source);
+    assert.equal(fifth.savePath, fourth.savePath, 'destroying the item releases its reservation');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('a task handed back from the remote browser does not become a restorable user tab', async () => {
   let created;
   const context = vm.createContext({ boundedJs: require('../src/agent-input.cjs').boundedJs, vaultLock: { isLocked: () => false }, tabs: new Map(), vpsTabs: new Map([['remote-task', { id: 'remote-task', botId: 'bot-a' }]]),

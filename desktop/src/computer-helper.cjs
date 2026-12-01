@@ -97,7 +97,7 @@ function createHelper({ command, env, timeoutMs = REQUEST_TIMEOUT_MS, busyRetry 
         state.waiter = null;
         try { state.proc.kill('SIGKILL'); } catch { /* already gone */ }
         state.die('Computer helper timed out.');
-        reject(Object.assign(new Error('Computer helper timed out.'), { timedOut: true, code: 'timeout' }));
+        reject(Object.assign(new Error('Computer helper timed out.'), { timedOut: true, code: 'timeout', helperDied: true, neverAnswered: !state.answered }));
       }, Math.ceil(remainingMs(request.timeoutMs || timeoutMs)));
       state.waiter = { id, resolve, reject, timer };
       const { timeoutMs: _ignored, ...wire } = request;
