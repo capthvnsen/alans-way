@@ -616,6 +616,20 @@ test('the cdp action refuses cookie, storage, fetch and script-injection methods
   assert.equal(allowed.status, 200);
 });
 
+test('back and forward without a history entry are errors and keep refs', async () => {
+  const tab = (await api('/v1/tabs', 'POST', { url: 'http://history-empty.example/' })).data;
+  const snap = (await api(`/v1/tabs/${tab.id}/snapshot`)).data;
+  const back = await api(`/v1/tabs/${tab.id}/actions`, 'POST', { action: 'back', epoch: tab.epoch });
+  assert.equal(back.status, 400);
+  assert.equal(back.data.error, "Cannot go back: no earlier page in this tab's history.");
+  const forward = await api(`/v1/tabs/${tab.id}/actions`, 'POST', { action: 'forward', epoch: tab.epoch });
+  assert.equal(forward.status, 400);
+  assert.equal(forward.data.error, "Cannot go forward: no later page in this tab's history.");
+  const click = await api(`/v1/tabs/${tab.id}/actions`, 'POST', { action: 'click', ref: snap.elements[0].ref, epoch: tab.epoch });
+  assert.notEqual(click.status, 409, 'a refused history action must not clear refs');
+  assert.ok(!/Stale or unknown/.test(click.data.error || ''), click.data.error);
+});
+
 test('a failed read is a tool error; only a truly empty page reads empty', async () => {
   const tab = (await api('/v1/tabs', 'POST', { url: 'http://read-failure.example/' })).data;
   const page = main.stub.pages.get(`stub-session-${tab.targetId}`);

@@ -3551,10 +3551,12 @@ async function performStep(tab, body, botId, depth, isAborted) {
     await agentInput.clear(tab);
     requireActor(tab, botId, body.epoch, true, overseer);
     const history = wc.navigationHistory;
-    const go = body.action === 'back' ? history.canGoBack() && (() => history.goBack())
-      : body.action === 'forward' ? history.canGoForward() && (() => history.goForward())
+    if (body.action === 'back' && !history.canGoBack()) throw Object.assign(new Error("Cannot go back: no earlier page in this tab's history."), { status: 400 });
+    if (body.action === 'forward' && !history.canGoForward()) throw Object.assign(new Error("Cannot go forward: no later page in this tab's history."), { status: 400 });
+    const go = body.action === 'back' ? () => history.goBack()
+      : body.action === 'forward' ? () => history.goForward()
       : () => reloadBrowserPage(tab);
-    if (go) didNavigate = await settleNavigation(wc, go);
+    didNavigate = await settleNavigation(wc, go);
     // History entries predate the address check, so a back/forward/reload can
     // land on one. will-navigate covers the cases Electron emits it for.
     if (tab.controller === 'agent') {

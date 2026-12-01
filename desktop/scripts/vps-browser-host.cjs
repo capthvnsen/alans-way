@@ -480,7 +480,7 @@ async function serve() {
     if (action === 'reload') return settle(tab, () => wc.command('Page.reload'));
     const h = await wc.command('Page.getNavigationHistory');
     const e = h.entries[h.currentIndex + (action === 'back' ? -1 : 1)];
-    if (!e) return false;
+    if (!e) throw fail(action === 'back' ? "Cannot go back: no earlier page in this tab's history." : "Cannot go forward: no later page in this tab's history.");
     return settle(tab, () => wc.command('Page.navigateToHistoryEntry', { entryId: e.id }));
   }
   async function actionEffect(tab, opts) {
