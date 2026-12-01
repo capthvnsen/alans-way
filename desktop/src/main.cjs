@@ -1607,10 +1607,16 @@ function trustSender(event) {
     if (!expected || event.senderFrame !== event.sender.mainFrame || !fileUrlMatches(event.sender.getURL(), expected)) throw new Error('untrusted');
   } catch { throw new Error('Untrusted workspace request.'); }
 }
+let telegramOpenTurn = Promise.resolve();
 async function openBot(id) {
   if (!prefs.bots.some((bot) => bot.id === id)) throw new Error('Select a verified Telegram bot.');
   selectAgent(id);
   savePreferences(); broadcast();
+  const turn = telegramOpenTurn.then(() => openTelegramBot(id));
+  telegramOpenTurn = turn.catch(() => {});
+  return turn;
+}
+async function openTelegramBot(id) {
   const selected = await boundedJs(telegramView.webContents, `(() => {
     const link = [...document.querySelectorAll('#LeftColumn a[href]')].find(el => el.hash?.slice(1).split('_')[0] === '${id}');
     if (link) {
