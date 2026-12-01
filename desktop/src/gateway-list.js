@@ -3,6 +3,12 @@
 
   // Ids are the chat surface names main already uses (usableSurfaces in shell-support.cjs).
   const NATIVE_CHAT_LABEL = 'Alan’s native chat (beta)';
+  // Gateway logos, each carrying its name for assistive technology where it stands alone.
+  const GATEWAY_LOGOS = Object.freeze({
+    telegram: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.6 4.3 3.7 10.8c-.8.3-.8 1.4 0 1.7l4.3 1.6 1.7 5.2c.2.7 1.1.9 1.6.4l2.4-2.3 4.4 3.2c.6.4 1.4.1 1.6-.6L22.1 5.5c.2-.9-.7-1.5-1.5-1.2ZM8 14.1 20.2 6.6"/></svg>',
+    'hermes-desktop': '<img src="../assets/hermes-icon.png" alt="">',
+    native: '<img src="../assets/alans-way-logo-64.png" alt="">',
+  });
   const GATEWAYS = Object.freeze([
     { id: 'telegram', label: 'Telegram' },
     { id: 'hermes-desktop', label: 'Hermes' },
@@ -44,7 +50,7 @@
     return [...new Set([...[...unread].reverse(), shown, ...gateways])].filter((id) => gateways.includes(id));
   }
 
-  const exported = { GATEWAYS, NATIVE_CHAT_LABEL, nativeChatBetaLabel, labelOf, botRows, unreadLabel, createUnreadOrder, previewOrder };
+  const exported = { GATEWAYS, GATEWAY_LOGOS, NATIVE_CHAT_LABEL, nativeChatBetaLabel, labelOf, botRows, unreadLabel, createUnreadOrder, previewOrder };
   if (typeof module !== 'undefined' && module.exports) module.exports = exported;
   else root.GatewayList = exported;
 })(typeof window === 'object' ? window : undefined);
