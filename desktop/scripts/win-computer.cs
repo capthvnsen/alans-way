@@ -586,7 +586,7 @@ static class WinComputer {
   // Never trusts the generation: the caller's record is read before the walk —
   // a changed tree claims a new generation, so the record stands — and every
   // ref must still name the same control even when fingerprints match.
-  static void EnsureRefs(int pid, int generation, List<string> refs) {
+  static void EnsureRefs(int pid, int generation, List<string> refs, bool requireGeneration) {
     Refs.Book book;
     lock (cache) {
       if (!refBooks.TryGetValue(pid, out book))
@@ -597,6 +597,8 @@ static class WinComputer {
     if (seen == null) throw Err("stale_ref", "stale_ref: The app changed since your snapshot. Take a fresh snapshot.");
     Snap snap = DoWalk(pid);
     CachePut(pid, snap);
+    if (requireGeneration && snap.Generation != generation)
+      throw Err("stale_ref", "stale_ref: The app changed since your snapshot. Take a fresh snapshot.");
     foreach (string reference in refs) {
       Refs.Seen then;
       Found found;
@@ -655,8 +657,6 @@ static class WinComputer {
   }
 
   static Found HitAtPoint(int pid, double x, double y) {
-    var hit = HitAt(Cached(pid).Items, x, y);
-    if (hit != null) return hit;
     AutomationElement element = null;
     try { element = AutomationElement.FromPoint(new System.Windows.Point(x, y)); } catch (Exception) { }
     for (int hops = 0; element != null && hops < 6; hops++) {
@@ -1252,6 +1252,7 @@ static class WinComputer {
     var steps = req.ContainsKey("steps") ? req["steps"] as List<object> : null;
     if (steps == null || steps.Count == 0) throw Err("bad_request", "act needs steps.");
     bool needsRef = false;
+    bool needsPoint = false;
     var refs = new List<string>();
     foreach (object item in steps) {
       var step = item as Dictionary<string, object>;
@@ -1260,8 +1261,9 @@ static class WinComputer {
       if (reference.Length > 0) refs.Add(reference);
       string action = Str(step, "action");
       if (action == "press" || action == "type" || ((action == "double_click" || action == "right_click" || action == "scroll") && Has(step, "ref"))) needsRef = true;
+      if (Has(step, "x") && Has(step, "y")) needsPoint = true;
     }
-    if (needsRef && Has(req, "generation") && req["generation"] is double) EnsureRefs(pid, (int)(double)req["generation"], refs);
+    if ((needsRef || needsPoint) && Has(req, "generation") && req["generation"] is double) EnsureRefs(pid, (int)(double)req["generation"], refs, needsPoint);
     var results = new List<object>();
     bool anyOk = false;
     foreach (object item in steps) {
