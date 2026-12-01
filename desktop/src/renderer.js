@@ -794,7 +794,7 @@ function renderOnboarding(show) {
     const title = element('p', 'settings-note'); title.append(element('strong', '', copy.title));
     prerequisites.append(title, element('p', 'settings-note', copy.intro));
     const serverLine = element('p', 'check-item');
-    serverLine.append(document.createTextNode(`${copy.server} `),
+    serverLine.append(document.createTextNode(copy.server), element('br'),
       button(copy.serverGuide, 'link-button', () => command('open-setup-guide')),
       document.createTextNode(' · '),
       button(copy.serverPath, 'link-button', () => command('cloud-diy')));
@@ -882,10 +882,11 @@ function renderCloudOnboarding(card, actions, cloud) {
     const check = async (extra = {}) => {
       const request = ++attempt;
       status.textContent = 'Checking…';
-      const result = await api.command('cloud-connect', extra).catch(error => ({ host: extra.host, detail: error.message }));
+      const result = await api.command('cloud-connect', extra).catch(error => ({ host: extra.host, detail: String(error?.message || error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') }));
       if (request !== attempt || !status.isConnected) return;
       if (cloud.diy && result?.host !== input.value.trim()) { status.textContent = ''; return; }
       status.textContent = result?.detail || '';
+      status.classList.toggle('error', cloud.diy === true && !!result?.detail && result.ok !== true);
       if (result?.existingModel) toast(result.detail);
       if (cloud.diy && result?.ok && !result.cancelled) await go('model');
     };
