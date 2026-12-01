@@ -36,15 +36,16 @@
     root.replaceChildren();
     root.classList.add('uc-root');
     root.setAttribute('aria-label', 'Unified chat');
-    const head = el('div', 'nc-head uc-head');
-    const title = el('div', 'uc-title');
+    const telegramLine = el('div', 'uc-telegram-line');
+    const telegramLabel = el('span', 'uc-telegram-label');
+    const telegramTitle = el('span', 'uc-telegram-title');
     const changeTelegram = button('uc-change-telegram hidden', 'Change', () => {
       pickerOpen = true;
       renderTelegramBinding();
       bindRow.querySelector('.uc-bind-option')?.focus();
     });
     changeTelegram.setAttribute('aria-label', 'Change Telegram chat');
-    head.append(title, changeTelegram);
+    telegramLine.append(telegramLabel, telegramTitle, changeTelegram);
     const laneNotice = el('div', 'nc-conn hidden');
     laneNotice.setAttribute('role', 'status');
     const bindRow = el('div', 'uc-bind hidden');
@@ -87,7 +88,7 @@
     stopBtn.setAttribute('aria-label', 'Stop');
     stopBtn.append(el('span', 'nc-stop-square'));
     composer.append(textarea, viaWrap, sendBtn, stopBtn);
-    root.append(head, laneNotice, bindRow, middle, sendNote, composer);
+    root.append(telegramLine, laneNotice, bindRow, middle, sendNote, composer);
 
     const botKey = () => currentBot || 'new';
     const laneState = (lane) => state?.lanes?.[lane] || {};
@@ -158,10 +159,19 @@
       hintTimer = setTimeout(() => hint.classList.add('hidden'), 4000);
     });
 
-    function laneTag(lane, quiet) {
-      return el('span', quiet ? 'uc-lane-tag quiet' : 'nc-pill uc-lane-tag', labelOf(lane));
+    function laneTag(lane) {
+      const tag = el('span', 'uc-lane-tag');
+      tag.setAttribute('aria-hidden', 'true');
+      const glyph = el('span', `uc-lane-glyph uc-lane-glyph-${lane}`);
+      glyph.setAttribute('aria-hidden', 'true');
+      if (lane === 'telegram') glyph.innerHTML = gatewayList.GATEWAY_LOGOS.telegram;
+      tag.append(glyph, document.createTextNode(labelOf(lane)));
+      return tag;
     }
-    function rowFor(m, cont) {
+    function hiddenLaneName(lane) {
+      return el('span', 'sr-only', `${labelOf(lane)} message`);
+    }
+    function rowFor(m, cont, showTag) {
       const row = messageBubble({ ...m, id: m.key }, cont, {
         fillMarkdown,
         copy: ctx.copy,
@@ -174,12 +184,13 @@
       });
       row.dataset.key = m.key;
       row.dataset.lane = m.lane;
-      row.prepend(laneTag(m.lane, cont));
+      row.prepend(hiddenLaneName(m.lane));
+      if (showTag) row.prepend(laneTag(m.lane));
       return row;
     }
 
-    // Newest `shown` messages. Same-lane, same-role continuations keep the
-    // origin present but quiet; a lane or role change earns the full pill again.
+    // Newest `shown` messages. A lane caption opens each run; repeats inside a
+    // same-lane, same-side run stay available only to assistive technology.
     function renderThread() {
       const messages = state?.messages || [];
       const start = Math.max(0, messages.length - shown);
@@ -190,8 +201,9 @@
         const m = messages[i];
         const gap = !prev || m.ts - prev.ts > GAP;
         if (gap && m.ts) use(`t|${m.key}`, () => el('div', 'nc-time', dayLabel(m.ts)));
-        const cont = !gap && prev && prev.role === m.role && prev.lane === m.lane && m.ts - prev.ts < 120;
-        use(`m|${m.key}|${m.lane}|${m.role}|${m.state || ''}|${m.text.length}|${cont ? 1 : 0}`, () => rowFor(m, cont));
+        const sameRun = prev && prev.role === m.role && prev.lane === m.lane;
+        const cont = !gap && sameRun;
+        use(`m|${m.key}|${m.lane}|${m.role}|${m.state || ''}|${m.text.length}|${cont ? 1 : 0}|${sameRun ? 0 : 1}`, () => rowFor(m, cont, !sameRun));
         prev = m;
       }
       nodes = next;
@@ -211,12 +223,17 @@
       }
       const children = [];
       if (streaming.text) {
-        if (streamLane !== streaming.lane || !streamRow) {
+        const last = (state?.messages || []).at(-1);
+        const cont = last && last.lane === streaming.lane && last.role === 'assistant';
+        const rowClass = `nc-row assistant streaming${cont ? ' cont' : ''}`;
+        if (streamLane !== streaming.lane || !streamRow || streamRow.className !== rowClass) {
           streamLane = streaming.lane;
-          streamRow = el('div', 'nc-row assistant streaming');
+          streamRow = el('div', rowClass);
           streamRow.dataset.lane = streaming.lane;
           streamBody = el('div', 'nc-bubble');
-          streamRow.append(laneTag(streaming.lane, false), streamBody);
+          streamRow.append(hiddenLaneName(streaming.lane));
+          if (!cont) streamRow.prepend(laneTag(streaming.lane));
+          streamRow.append(streamBody);
         }
         fillMarkdown(streamBody, streaming.text, true);
         children.push(streamRow);
@@ -377,8 +394,13 @@
     function renderTelegramBinding() {
       const candidates = Array.isArray(state?.telegramCandidates) ? state.telegramCandidates.filter((candidate) => candidate?.id) : [];
       const bound = state?.telegramBound === true;
+      const noneFound = !bound && Array.isArray(state?.telegramCandidates) && !candidates.length;
       changeTelegram.classList.toggle('hidden', !bound);
-      const open = Array.isArray(state?.telegramCandidates) && (!bound || pickerOpen);
+      telegramLabel.textContent = bound ? 'Telegram:' : noneFound ? 'No Telegram chat found for this server yet.' : '';
+      telegramTitle.textContent = bound ? state?.telegramTitle || 'Telegram chat' : '';
+      telegramTitle.classList.toggle('hidden', !bound);
+
+      const open = candidates.length > 0 && (!bound || pickerOpen);
       bindRow.classList.toggle('hidden', !open);
       if (!open) {
         bindSig = '';
@@ -390,11 +412,7 @@
       const focused = bindRow.contains(document.activeElement) ? document.activeElement.dataset.sessionId : '';
       bindSig = signature;
       bindRow.replaceChildren();
-      if (!candidates.length) {
-        bindRow.append(el('div', 'uc-bind-empty', 'No Telegram chat found for this server yet.'));
-        return;
-      }
-      const label = el('span', 'uc-bind-label', 'Which Telegram chat is this bot?');
+      const label = el('div', 'uc-bind-label', 'Which Telegram chat is this bot?');
       const options = el('div', 'uc-bind-options');
       for (const candidate of candidates) {
         const item = button('uc-bind-option', '', () => chooseTelegram(candidate.id));
@@ -411,6 +429,15 @@
       if (focused) [...options.children].find((item) => item.dataset.sessionId === focused && !item.disabled)?.focus();
     }
 
+    bindRow.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || !pickerOpen || state?.telegramBound !== true) return;
+      event.preventDefault();
+      event.stopPropagation();
+      pickerOpen = false;
+      renderTelegramBinding();
+      changeTelegram.focus();
+    });
+
     function renderComposer() {
       const lane = sendLane();
       const running = !!state?.streaming;
@@ -422,13 +449,13 @@
       sendNote.classList.toggle('hidden', !!lane || running);
       const entries = laneEntries();
       viaButton.disabled = !entries.length;
-      viaButton.textContent = state?.sendVia ? `via ${labelOf(state.sendVia)}` : 'Send via';
+      const viaLane = state?.sendVia || state?.streaming?.lane || '';
+      viaButton.textContent = viaLane ? `via ${labelOf(viaLane)}` : 'Send via';
       renderPicker();
     }
 
     function render() {
       if (!state) return;
-      title.textContent = state.botName || 'Chat';
       root.setAttribute('aria-label', `${state.botName || 'Bot'} unified chat`);
       renderLaneNotice();
       renderTelegramBinding();
@@ -454,6 +481,7 @@
         sendVia: next.sendVia || '',
         streaming: next.streaming ? [next.streaming.lane || '', next.streaming.text || ''] : null,
         telegramBound: next.telegramBound === true,
+        telegramTitle: next.telegramTitle || '',
         telegramCandidates: next.telegramCandidates && next.telegramCandidates.map((candidate) => [candidate.id || '', candidate.title || '', candidate.lastActive || 0]),
       });
     }

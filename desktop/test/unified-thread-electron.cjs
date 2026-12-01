@@ -103,6 +103,11 @@ const until = async (read, why, ms = 20000) => {
     assert.equal(state.sendVia, 'hermes-desktop');
     assert.equal(state.lanes.telegram.sendable, false);
     assert.equal(state.lanes.telegram.reason, 'Sending via Telegram comes later.');
+    assert.equal(state.telegramTitle, telegram.meta.title, 'the projected state carries the bound chat title only');
+    assert.equal(await run(`document.querySelector('#unified-pane .uc-telegram-label')?.textContent`), 'Telegram:');
+    assert.equal(await run(`document.querySelector('#unified-pane .uc-telegram-title')?.textContent`), telegram.meta.title);
+    assert.equal(await visible('#unified-pane .uc-change-telegram'), true, 'the binding line offers Change');
+    assert.equal(await run(`!!document.querySelector('#unified-pane .uc-title')`), false, 'the unified pane does not repeat the bot name');
     assert.equal(JSON.stringify(state).includes(KEY), false, 'the projected state never carries the API key');
 
     await until(() => JSON.parse(fs.readFileSync(path.join(profile, 'preferences.json'), 'utf8')).unifiedThreads?.['1001']?.telegramSessionId === telegram.meta.id, 'the chosen Telegram candidate binds durably');
@@ -112,6 +117,11 @@ const until = async (read, why, ms = 20000) => {
     await run(`document.querySelector('#unified-pane .uc-change-telegram').click()`);
     await until(() => visible('#unified-pane .uc-bind'), 'Change reopens the picker');
     assert.equal(await run(`document.querySelectorAll('#unified-pane .uc-bind-option').length`), 2);
+    await run(`document.querySelector('#unified-pane .uc-bind-option').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await until(async () => !(await visible('#unified-pane .uc-bind')), 'Escape closes the Change picker');
+    assert.equal(await run(`document.activeElement?.classList.contains('uc-change-telegram')`), true, 'Escape returns focus to Change');
+    await run(`document.querySelector('#unified-pane .uc-change-telegram').click()`);
+    await until(() => visible('#unified-pane .uc-bind'), 'Change reopens the picker after Escape');
     await run(`document.querySelector('#unified-pane .uc-bind-option[data-session-id="${telegram.meta.id}"]').click()`);
     await until(async () => !(await visible('#unified-pane .uc-bind')), 'picker closes after choosing again');
     await until(async () => (await unified())?.telegramBound === true, 'still bound after choosing again');
@@ -135,12 +145,16 @@ const until = async (read, why, ms = 20000) => {
     const streamCount = () => mock.requests.filter((request) => request.method === 'POST' && request.path === `/api/sessions/${botChat.meta.id}/chat/stream`).length;
     const beforeBusy = streamCount();
     mock.streamDelayMs = 1500;
+    mock.streamPaceMs = 100;
+    mock.botChatStream = 'stream-long-cancelled.sse';
     const busyText = 'unified fixture busy reply';
     await run(`(() => { const box = document.querySelector('#unified-pane textarea'); box.value = ${JSON.stringify(busyText)}; box.dispatchEvent(new Event('input')); box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
     await until(async () => !!(await unified())?.streaming, 'busy reply running');
     await until(() => visible('#unified-pane .nc-stop'), 'unified Stop while running');
     assert.equal(await visible('#unified-pane .nc-send'), false, 'Send is replaced while the reply runs');
+    assert.equal(await run(`document.querySelector('#unified-pane .uc-via')?.textContent`), 'via Hermes', 'the composer keeps the lane while busy');
     assert.equal((await unified()).lanes['hermes-desktop'].sendable, false, 'the running lane is not sendable');
+    await until(() => run(`!!document.querySelector('#unified-pane .nc-row.streaming > .nc-bubble')`), 'streaming reply uses the native in-progress row and bubble');
 
     const whileBusy = 'typed while the reply runs';
     await run(`(() => { const box = document.querySelector('#unified-pane textarea'); box.value = ${JSON.stringify(whileBusy)}; box.dispatchEvent(new Event('input')); box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
@@ -150,13 +164,15 @@ const until = async (read, why, ms = 20000) => {
     await run(`document.querySelector('#unified-pane .nc-stop').click()`);
     await until(async () => !(await unified())?.streaming, 'busy reply stopped');
     mock.streamDelayMs = 0;
+    mock.streamPaceMs = 0;
     assert.equal(await run(`document.querySelector('#unified-pane textarea').value`), whileBusy, 'the draft survives stopping the reply');
 
     mock.sessions.delete(telegram.meta.id);
     mock.sessions.delete(otherTelegram.id);
     await run(`unifiedChat.command('telegramBinding', { sessionId: '' })`);
     await until(async () => (await unified())?.telegramBound === false && (await unified())?.telegramCandidates?.length === 0, 'Telegram binding cleared with no candidates');
-    await until(() => run(`document.querySelector('#unified-pane .uc-bind-empty')?.textContent === 'No Telegram chat found for this server yet.'`), 'zero-candidate line');
+    await until(() => run(`document.querySelector('#unified-pane .uc-telegram-label')?.textContent === 'No Telegram chat found for this server yet.'`), 'zero-candidate line');
+    assert.equal(await visible('#unified-pane .uc-bind'), false, 'no candidate opens an empty picker');
     assert.equal((await rows()).some((item) => item.lane === 'telegram'), false, 'clearing the binding removes Telegram rows');
 
     await run(`workspace.command('settings', { unifiedThread: false })`);
