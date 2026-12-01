@@ -523,7 +523,8 @@ async function serve() {
     }
     if (body.action === 'batch') {
       if (depth > 0) throw fail('Batches cannot nest.');
-      const steps = Array.isArray(body.steps) ? body.steps.slice(0, 25) : [];
+      const steps = Array.isArray(body.steps) ? body.steps : [];
+      if (steps.length > 25) throw fail('A batch can hold at most 25 steps; split it.');
       if (!steps.length) throw fail('batch needs a non-empty steps array (max 25).');
       try { batchFlow.validateBatch(steps); } catch (error) { throw fail(error.message); }
       const results = [], started = Date.now(), flow = batchFlow.context(BATCH_BUDGET_MS);

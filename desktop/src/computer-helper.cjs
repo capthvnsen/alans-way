@@ -415,7 +415,9 @@ function createComputerService(driver) {
     if (!onlyActivate && seen.windowId(bot, pid) !== undefined && window.windowId !== seen.windowId(bot, pid))
       throw fail('stale_window', 'Take a snapshot of the selected window before acting.');
     const batch = body.action === 'batch';
-    const raw = batch ? (Array.isArray(body.steps) ? body.steps.slice(0, STEP_LIMIT) : []) : [body];
+    const requested = batch && Array.isArray(body.steps) ? body.steps : [];
+    if (batch && requested.length > STEP_LIMIT) throw fail('bad_request', 'A batch can hold at most 25 steps; split it.');
+    const raw = batch ? requested : [body];
     const steps = raw.map(normalizeStep);
     if (steps.some(needsGeneration) && !Number.isInteger(body.generation))
       throw fail('stale_ref', 'Pass the generation from your latest snapshot with every action that uses a ref.');

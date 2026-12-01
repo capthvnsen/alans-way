@@ -64,6 +64,8 @@ test('arguments are checked against the tool schema before anything is sent', { 
     ['cua_alans_way_action', action({ action: 'format_disk' }), /action/],
     ['cua_alans_way_action', { tabId: 'tab1', epoch: 3 }, /action/],
     ['cua_alans_way_action', action({ steps: 'click' }), /steps/],
+    ['cua_alans_way_action', action({ action: 'batch', steps: Array(26).fill({ action: 'read' }) }), /steps.*at most 25/],
+    ['workspace_computer_action', { pid: 5, action: 'batch', steps: Array(26).fill({ action: 'click', x: 1, y: 2 }) }, /steps.*at most 25/],
     ['cua_alans_way_snapshot', { tabId: 'tab1', maxChars: '9' }, /maxChars/],
     ['cua_alans_way_screenshot', { tabId: 'tab1', format: 'gif' }, /format/],
     ['cua_alans_way_open', { url: 42 }, /url/],

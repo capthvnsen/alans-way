@@ -169,7 +169,7 @@ const tools = [
     modifiers: { type: 'array', items: string, description: 'For key: shift, control, alt, meta (cmd).' },
     path: { type: 'array', items: string, description: 'For menu: menu titles from the menu bar down.' },
     menubar: { type: 'boolean', description: 'Include the menu bar items in the returned tree.' },
-    steps: { type: 'array', items: { type: 'object' }, description: 'For batch: up to 25 steps, each an action object without pid. They all use the batch generation.' },
+    steps: { type: 'array', maxItems: 25, items: { type: 'object' }, description: 'For batch: up to 25 steps, each an action object without pid. They all use the batch generation.' },
   }, ['pid', 'action']), annotations: { readOnlyHint: false } },
   { name: 'cua_alans_way_action', description: `Act in the bot's own Chromium tab; pass the current epoch.
 - Put every step you can name in advance into one batch and end it with the read you need: steps [<actions>, {action:"wait", text:"Saved"}, {action:"read"}]. The reply holds results[] per step, one effect and fresh refs, so do not add a verifying read or snapshot afterwards.
@@ -198,12 +198,12 @@ const tools = [
     list: listRead,
     maxChars: { type: 'integer', description: 'For read: cap on returned page text, default 600, max 20000.' },
     gone: { type: 'boolean', description: 'For wait: wait until the selector, text or url is gone instead of present.' },
-    steps: { type: 'array', items: { type: 'object', additionalProperties: true, properties: {
+    steps: { type: 'array', maxItems: 25, items: { type: 'object', additionalProperties: true, properties: {
       action: string, ref: string, name: string, role: string, row: string, dialog: { type: 'object' }, selector: string, text: string, value: string, label: string, option: string, choice: string,
-      url: string, key: string, code: string, method: string, params: { type: 'object' }, steps: { type: 'array' },
+      url: string, key: string, code: string, method: string, params: { type: 'object' }, steps: { type: 'array', maxItems: 10 },
       x: { type: 'number' }, y: { type: 'number' }, toRef: string, toSelector: string, toX: { type: 'number' }, toY: { type: 'number' },
       modifiers: { type: 'array' }, timeout: { type: 'number' }, visible: { type: 'boolean' }, gone: { type: 'boolean' }, maxChars: { type: 'integer' }, list: listRead,
-      when: { type: 'object' }, until: { type: 'object' }, then: { type: 'array' }, else: { type: 'array' }, max: { type: 'integer' },
+      when: { type: 'object' }, until: { type: 'object' }, then: { type: 'array', maxItems: 10 }, else: { type: 'array', maxItems: 10 }, max: { type: 'integer' },
       width: { type: 'number' }, height: { type: 'number' }, scale: { type: 'number' },
     } }, description: 'For batch: up to 25 action objects run in order and stop at the first error; read, wait, if and repeat steps are allowed.' },
     code: { type: 'string', description: 'For eval: JS expression evaluated in the page, returning a JSON-serializable value (wrap statements in an IIFE; max 16KB source, 15s timeout, ~48KB result cap).' },
@@ -242,6 +242,7 @@ function schemaProblem(schema, value, where) {
     if (schema.minLength !== undefined && value.length < schema.minLength) return `${where} is too short`;
     if (schema.maxLength !== undefined && value.length > schema.maxLength) return `${where} is too long`;
   }
+  if (kind === 'array' && schema.maxItems !== undefined && value.length > schema.maxItems) return `${where} must have at most ${schema.maxItems} items`;
   if (type === 'object') {
     for (const key of schema.required || []) if (value[key] == null) return `${where ? where + '.' : ''}${key} is required`;
     for (const [key, sub] of Object.entries(schema.properties || {})) {

@@ -305,6 +305,15 @@ test('coordinate actions need no generation, and a failed single step throws wit
   await assert.rejects(service.action('bot', 5, { action: 'scroll', direction: 'down' }), (error) => error.code === 'unsupported_action' && /^unsupported_action:/.test(error.message));
 });
 
+test('a batch over 25 steps is refused before any step runs', async (t) => {
+  const { service, close } = fakeComputer('ok');
+  t.after(close);
+  await assert.rejects(
+    service.action('bot', 5, { action: 'batch', generation: 7, steps: Array(26).fill({ action: 'click', x: 1, y: 2 }) }),
+    (error) => error.code === 'bad_request' && error.message.includes('A batch can hold at most 25 steps; split it.'),
+  );
+});
+
 test('a batch reports per-step results and stops at the first failure', async (t) => {
   const { service, close } = fakeComputer('ok');
   t.after(close);

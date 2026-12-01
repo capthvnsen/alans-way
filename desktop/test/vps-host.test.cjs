@@ -611,6 +611,16 @@ test('the cdp action refuses cookie, storage, fetch and script-injection methods
   assert.equal(allowed.status, 200);
 });
 
+test('a batch over 25 steps is refused before any step runs', async () => {
+  const tab = (await api('/v1/tabs', 'POST', { url: 'http://batch-limit.example/' })).data;
+  const before = main.stub.calls.length;
+  const reply = await api(`/v1/tabs/${tab.id}/actions`, 'POST',
+    { action: 'batch', steps: Array(26).fill({ action: 'read' }), epoch: tab.epoch });
+  assert.equal(reply.status, 400);
+  assert.equal(reply.data.error, 'A batch can hold at most 25 steps; split it.');
+  assert.equal(main.stub.calls.length, before, 'no step reached the page');
+});
+
 test('agents cannot reach loopback, link-local or metadata addresses; humans still can', async () => {
   for (const url of ['http://169.254.169.254/latest/meta-data/', 'http://127.0.0.1:9465/v1/tabs', 'http://localhost/', 'http://[::1]/']) {
     const refused = await api('/v1/tabs', 'POST', { url });

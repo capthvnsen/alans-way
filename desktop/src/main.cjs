@@ -3326,7 +3326,8 @@ async function performStep(tab, body, botId, depth, isAborted) {
   }
   if (body.action === 'batch') {
     if (depth > 0) throw Object.assign(new Error('Batches cannot nest.'), { status: 400 });
-    const steps = Array.isArray(body.steps) ? body.steps.slice(0, 25) : [];
+    const steps = Array.isArray(body.steps) ? body.steps : [];
+    if (steps.length > 25) throw Object.assign(new Error('A batch can hold at most 25 steps; split it.'), { status: 400 });
     if (!steps.length) throw Object.assign(new Error('batch needs a non-empty steps array (max 25).'), { status: 400 });
     try { batchFlow.validateBatch(steps); } catch (error) { throw Object.assign(error, { status: 400 }); }
     // Takeover validates just the first step, with the batch's approval mark.
