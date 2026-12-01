@@ -7,13 +7,13 @@ const path = require('node:path');
 const { app, BrowserWindow } = require('electron');
 const { prepareFixture, quitFixture } = require('./electron-fixture.cjs');
 const { createMock } = require('./native-chat-mock.cjs');
+const { row, replaceRows, addTelegramCandidate } = require('./unified-fixture.cjs');
 
 const profile = process.env.HERMES_TEST_PROFILE;
 assert.ok(profile, 'run with node test/run-electron.cjs test/unified-thread-electron.cjs');
 process.env.HERMES_WORKSPACE_ALLOW_LOOPBACK = '1';
 prepareFixture(profile);
 const KEY = 'mock-key-0000000000000001';
-const row = (sessionId, id, role, content, timestamp) => ({ id, session_id: sessionId, role, content, timestamp, tool_calls: null, tool_name: null, finish_reason: role === 'assistant' ? 'stop' : null, display_kind: null });
 fs.writeFileSync(path.join(profile, 'preferences.json'), JSON.stringify({
   onboarded: true, preview: false,
   bots: [{ id: '1001', isBot: true, name: 'Fixture Bot', username: 'fixture_bot' }],
@@ -34,17 +34,14 @@ const until = async (read, why, ms = 20000) => {
   const telegram = mock.sessions.get('telegram_e3455601');
   const botChat = mock.sessions.get('local-0b07c4a7');
   assert.ok(telegram && botChat, 'mock has one Telegram candidate and Bot Chat');
-  const otherTelegram = {
-    ...telegram.meta,
-    id: 'telegram_other002', title: 'tg other', message_count: 1,
-    started_at: telegram.meta.started_at - 40, last_active: telegram.meta.last_active - 40, preview: 'other telegram choice',
-  };
-  mock.sessions.set(otherTelegram.id, { meta: otherTelegram, rows: [row(otherTelegram.id, 21, 'user', 'other telegram choice', 1500)] });
-  telegram.rows.splice(0, telegram.rows.length,
+  const otherTelegram = addTelegramCandidate(mock).meta;
+  replaceRows(telegram, [
     row(telegram.meta.id, 11, 'user', 'telegram fixture first', 1000),
-    row(telegram.meta.id, 13, 'assistant', 'telegram fixture last', 3000));
-  botChat.rows.splice(0, botChat.rows.length,
-    row(botChat.meta.id, 12, 'assistant', 'hermes fixture middle', 2000));
+    row(telegram.meta.id, 13, 'assistant', 'telegram fixture last', 3000),
+  ]);
+  replaceRows(botChat, [
+    row(botChat.meta.id, 12, 'assistant', 'hermes fixture middle', 2000),
+  ]);
   require('../src/main.cjs');
 
   try {

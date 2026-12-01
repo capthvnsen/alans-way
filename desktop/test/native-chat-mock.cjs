@@ -21,7 +21,7 @@ function synthRows(meta, count, start) {
   return rows;
 }
 
-function createMock({ key, chunk = 0 } = {}) {
+function createMock({ key, chunk = 0, streamPaceMs = 0 } = {}) {
   const requests = [], sessions = new Map(), approvals = new Map(), stops = new Set();
   let nextId = 100000, served = 0;
   const listed = JSON.parse(read('sessions-list.json')).data;
@@ -36,7 +36,7 @@ function createMock({ key, chunk = 0 } = {}) {
   // The profile's Bot Chat as Hermes Desktop leaves it: a hidden local session the API may write (the peer door).
   const botChat = { ...listed[1], id: 'local-0b07c4a7', source: 'local', title: 'Bot Chat', hidden: true, last_active: listed[2].last_active - 100, started_at: listed[2].started_at - 100 };
   sessions.set(botChat.id, { meta: botChat, rows: synthRows(botChat, 2, start) });
-  const mock = { requests, sessions, delayMs: 0, streamDelayMs: 0, chunk, get served() { return served; }, set served(n) { served = n; } };
+  const mock = { requests, sessions, delayMs: 0, streamDelayMs: 0, streamPaceMs, botChatStream: 'stream-botchat.sse', chunk, get served() { return served; }, set served(n) { served = n; } };
 
   const json = (res, status, body) => { served++; res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
   const error = (res, status, code, message) => json(res, status, { error: { message, type: 'invalid_request_error', param: null, code } });
@@ -61,7 +61,8 @@ function createMock({ key, chunk = 0 } = {}) {
       // Paced like the real server: agent setup before the first token, then a steady stream.
       if (/^event: assistant\.delta/.test(frame)) {
         if (stops.has(runId)) continue;
-        await sleep(i === 2 ? 120 : capture === 'stream-long-cancelled.sse' ? 60 : 15);
+        const pace = mock.streamPaceMs || (capture === 'stream-long-cancelled.sse' ? 60 : 15);
+        await sleep(i === 2 ? Math.max(120, pace) : pace);
       }
       await write(res, frame);
       const data = /^event: /.test(frame) ? dataOf(frame) : null;
@@ -117,7 +118,7 @@ function createMock({ key, chunk = 0 } = {}) {
       case 'POST /api/sessions/:id/chat/stream': {
         const input = (await body(req))?.input;
         if (typeof input !== 'string') return error(res, 400, 'invalid_params', 'input is required');
-        if (session.meta.source !== 'api_server') return stream(req, res, session, input, session.meta.title === 'Bot Chat' ? 'stream-botchat.sse' : 'stream-refused.sse');
+        if (session.meta.source !== 'api_server') return stream(req, res, session, input, session.meta.title === 'Bot Chat' ? mock.botChatStream : 'stream-refused.sse');
         return stream(req, res, session, input);
       }
       case 'POST /api/sessions/:id/fork': {
