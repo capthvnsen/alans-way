@@ -9,7 +9,7 @@ const fs = require('node:fs'),
   crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { CDP, AGENT_BROWSER_FLAGS, screenshotClip } = require('../src/cdp.cjs');
-const { normalizeUrl, agentPageUrl, redactTabForBot, cdpMethodError, normalizeHost, requireActor, requireAgentRead, requireAgentClaim, reviewedHandoff, isAuthorized, hostShouldReload, errorMessage, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, cdpChallengeSafe, viewerUrl } = require('../src/core.cjs');
+const { normalizeUrl, agentPageUrl, redactTabForBot, cdpMethodError, normalizeHost, requireActor, requireAgentRead, requireAgentClaim, reviewedHandoff, isAuthorized, hostShouldReload, errorMessage, TAB_UNRESPONSIVE_MESSAGE, requireResponsiveTab, evaluateForTab, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, cdpChallengeSafe, viewerUrl } = require('../src/core.cjs');
 const agentInputModule = require('../src/agent-input.cjs');
 const { isReadOnlyScript } = require('../src/commit-patterns.cjs');
 const batchFlow = require('../src/batch-flow.cjs');
@@ -225,6 +225,11 @@ async function serve() {
   async function attach(data) {
     const wc = await cdp.page(data.targetId);
     const t = { ...data, agentSince: data.agentSince ?? (data.controller === 'agent' ? Date.now() : undefined), view: { webContents: wc }, refs: new Set(), generation: 0, queue: Promise.resolve(), sessions: new Set([wc.sessionId]), lastUsedAt: Number(data.lastUsedAt) || Date.now() };
+    const execute = wc.executeJavaScript;
+    // CDP has no unresponsive-page event. A Runtime.evaluate that exceeds the
+    // browser command bound is the cheap signal available here; the timed-out
+    // script may still run later, so the tab is not trusted again.
+    wc.executeJavaScript = (expression) => evaluateForTab(t, execute, expression);
     tabs.set(t.id, t);
     sessionOwner.set(wc.sessionId, { tab: t, targetId: data.targetId });
     // Dialog and navigation events need Page enabled, including on a tab
@@ -513,13 +518,20 @@ async function serve() {
   async function vpsStep(tab, body, botId, overseer, depth) {
     const wc = tab.view.webContents;
     requireActor(tab, botId, body.epoch, true, overseer);
+    requireResponsiveTab(tab);
+    if (depth === 0 && body.action === 'batch' && Array.isArray(body.steps)) {
+      try { batchFlow.validateBatch(body.steps.slice(0, 25), { approved: body.approval !== undefined }); } catch (error) { throw fail(error.message); }
+    }
     if (depth === 0) input.approve(tab, body);
     const finish = async (payload, opts) => depth > 0 ? { ...payload, ...(opts?.clicked ? { clicked: opts.clicked } : {}) } : { ...payload, ...(await actionEffect(tab, { ...opts, held: body.generation })) };
     const probe = (cond) => wc.executeJavaScript(batchFlow.conditionExpression(cond, tab.refSeed)).catch(() => false);
     if (batchFlow.FLOW_ACTIONS.has(body.action)) {
       if (depth === 0 || !body[FLOW]) throw fail('if and repeat run inside a batch.');
       // Inner steps get the epoch only: an approval belongs to one top-level step, so they face the commit gate on their own.
-      return batchFlow.run(body, { ctx: body[FLOW], test: probe, before: checkCall, aborted: () => false, leaf: (step) => vpsPerform(tab, { ...step, epoch: body.epoch }, botId, overseer, 1) });
+      return batchFlow.run(body, { ctx: body[FLOW], test: probe, before: checkCall, aborted: () => false, leaf: async (step) => {
+        try { return await vpsPerform(tab, { ...step, epoch: body.epoch }, botId, overseer, 1); }
+        catch (error) { throw batchFlow.flowApprovalError(error); }
+      } });
     }
     if (body.action === 'batch') {
       if (depth > 0) throw fail('Batches cannot nest.');
@@ -581,7 +593,7 @@ async function serve() {
       await input.guard(tab, body);
       let value = await Promise.race([
         wc.executeJavaScript(code),
-        new Promise((_, reject) => setTimeout(() => reject(fail('eval timed out after 15s.', 408)), 15000)),
+        new Promise((_, reject) => setTimeout(() => reject(fail('eval timed out after 15s. ' + TAB_UNRESPONSIVE_MESSAGE, 408)), 15000)),
       ]);
       // A takeover while the eval ran seals the result.
       requireActor(tab, botId, body.epoch, true, overseer);
@@ -1067,12 +1079,13 @@ async function serve() {
         };
         const work = tab.queue.then(async () => {
           if (!human) requireAgentRead(tab);
+          requireResponsiveTab(tab);
           const generation = ++tab.generation;
           let timer;
           const read = () => Promise.race([
             cachedSnapshot(code => { if (!human) requireAgentRead(tab); return wc.executeJavaScript(code); }, { ...opts, seed: tab.refSeed }),
             new Promise((_, reject) => {
-              timer = setTimeout(() => reject(fail('Snapshot timed out after 10s. The page may be unresponsive.', 503)), 10000);
+              timer = setTimeout(() => reject(fail('Snapshot timed out after 10s. ' + TAB_UNRESPONSIVE_MESSAGE, 503)), 10000);
             }),
           ]).finally(() => clearTimeout(timer));
           let data = await read();

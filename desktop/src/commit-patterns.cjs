@@ -150,4 +150,11 @@ function isReadOnlyScript(source) {
   return !depth['('] && !depth['['] && !depth['{'];
 }
 
-module.exports = { isReadOnlyScript, COMMIT_PATTERNS, isCommitName, plainName, normalizeName, readings, looksLikeCommit, isActionUrl, READ_ONLY_CDP };
+// Page script that sets up later work (a timer, an observer, an event
+// handler) or sends something itself (a request, a form submit) could commit
+// after this check, once the page shows "Place order"; it needs approval on
+// any page. A source-text check, so it stops the plain forms, not a script
+// built to hide them.
+const DEFERRED = /\b(?:setTimeout|setInterval|requestAnimationFrame|requestIdleCallback|queueMicrotask|MutationObserver|IntersectionObserver|ResizeObserver|PerformanceObserver|addEventListener|requestSubmit|fetch|XMLHttpRequest|sendBeacon|WebSocket|EventSource|Worker|SharedWorker)\b|\b(?:eval|Function|import)\s*\(|\.submit\s*\(|\bon(?:click|dblclick|mouse\w*|pointer\w*|key\w*|touch\w*|load|error|focus\w*|blur|change|input|submit|scroll|animation\w*|transition\w*|message|hashchange|popstate)\s*=(?!=)|"on[a-z]+"/;
+
+module.exports = { isReadOnlyScript, COMMIT_PATTERNS, isCommitName, plainName, normalizeName, readings, looksLikeCommit, isActionUrl, READ_ONLY_CDP, DEFERRED };

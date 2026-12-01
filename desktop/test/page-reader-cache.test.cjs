@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
-const { cachedSnapshot } = require('../src/browser-page.cjs');
+const { cachedSnapshot, settleSnapshot } = require('../src/browser-page.cjs');
 
 function page(title) {
   const context = vm.createContext({
@@ -34,4 +34,20 @@ test('a page that seals the cache slot still permits an uncached read', async ()
   const context = page('Sealed');
   vm.runInContext('Object.defineProperty(window, Symbol.for("hw.snapshotReader"), { value: null })', context);
   assert.equal((await cachedSnapshot(code => vm.runInContext(code, context), { maxChars: 0, maxElements: 0 })).title, 'Sealed');
+});
+
+
+test('ref cache evicts oldest refs instead of dropping every live ref', () => {
+  const tab = { refs: new Set(), refSeed: 0 };
+  for (let i = 1; i <= 4990; i++) tab.refs.add('e' + i);
+  const scan = refs => ({
+    url: 'https://fixture.example/', title: 'Fixture', text: 'fixture', seq: 7000,
+    elements: refs.map(ref => ({ ref, role: 'button', name: ref })),
+  });
+  settleSnapshot(tab, scan(Array.from({ length: 20 }, (_, i) => 'e' + (4991 + i))), 1);
+  settleSnapshot(tab, scan(['e6001']), 2);
+  assert.equal(tab.refs.has('e6001'), true, 'the current scan ref remains valid');
+  assert.equal(tab.refs.has('e5005'), true, 'a recent earlier ref survives eviction');
+  assert.equal(tab.refs.has('e1'), false, 'the oldest refs are evicted first');
+  assert.ok(tab.refs.size < 5000, 'eviction drops below the hard cap');
 });

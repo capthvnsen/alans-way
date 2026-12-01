@@ -3,7 +3,7 @@ process.env.HERMES_WORKSPACE_REQUIRE_TAILNET = '1';
 const { ip: fixtureTailnet, otherIp: fixtureTailnetOther } = require('./tailnet-fixture.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { normalizeUrl, agentPageUrl, faviconTarget, faviconQueue, redactTabForBot, cdpMethodError, parseRemoteUrl, isSshTarget, normalizeHost, requireActor, requireAgentRead, requireAgentClaim, takeoverDelay, reviewedHandoff, continuedOnVm, isAuthorized, sanitizeBots, retargetMissingTab, needsContinuedEpoch, hostShouldReload, errorMessage, followVmRemoteUrl, handbackRequest, nextHandback, liveHandback, HANDBACK_MS, dialogAnswer, answerDialog } = require('../src/core.cjs');
+const { normalizeUrl, agentPageUrl, faviconTarget, faviconQueue, redactTabForBot, cdpMethodError, parseRemoteUrl, isSshTarget, normalizeHost, requireActor, requireAgentRead, requireAgentClaim, takeoverDelay, reviewedHandoff, continuedOnVm, isAuthorized, sanitizeBots, retargetMissingTab, needsContinuedEpoch, hostShouldReload, errorMessage, TAB_UNRESPONSIVE_MESSAGE, evaluateForTab, followVmRemoteUrl, handbackRequest, nextHandback, liveHandback, HANDBACK_MS, dialogAnswer, answerDialog } = require('../src/core.cjs');
 const { controlsDelta, snapshotExpression, settleSnapshot, readEffect } = require('../src/browser-page.cjs');
 const { locateElement } = require('../src/agent-input.cjs');
 const { omitIcons } = require('../src/omit-icons.cjs');
@@ -672,4 +672,17 @@ test('an inline favicon over the fetched-icon ceiling is dropped, a small one is
   const small = 'data:image/png;base64,AAAA', huge = `data:image/png;base64,${'A'.repeat(400000)}`;
   assert.equal(faviconQueue('https://a.example/', [huge, small]).inline, small);
   assert.equal(faviconQueue('https://a.example/', [huge]).inline, '');
+});
+
+
+test('a CDP evaluate timeout marks its tab unrecoverable and later evaluates fail fast', async () => {
+  const tab = { refs: new Set(['e1']), generation: 4 };
+  const timeout = async () => { throw new Error('Browser command timed out. This tab stopped responding. Close it and open a new tab.'); };
+  await assert.rejects(evaluateForTab(tab, timeout, 'while(1){}'), (error) => error.status === 503 && error.message === TAB_UNRESPONSIVE_MESSAGE);
+  assert.equal(tab.unresponsive, true);
+  assert.equal(tab.refs.size, 0);
+  assert.equal(tab.generation, 5);
+  let called = false;
+  await assert.rejects(evaluateForTab(tab, async () => { called = true; return 1; }, '1'), (error) => error.status === 503 && error.message === TAB_UNRESPONSIVE_MESSAGE);
+  assert.equal(called, false, 'no later evaluate reaches the wedged renderer');
 });
