@@ -9,7 +9,7 @@ const fs = require('node:fs'),
   crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { CDP, AGENT_BROWSER_FLAGS, screenshotClip } = require('../src/cdp.cjs');
-const { normalizeUrl, agentPageUrl, redactTabForBot, cdpMethodError, normalizeHost, requireActor, requireAgentRead, requireAgentClaim, reviewedHandoff, isAuthorized, hostShouldReload, errorMessage, TAB_UNRESPONSIVE_MESSAGE, requireResponsiveTab, evaluateForTab, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, cdpChallengeSafe, viewerUrl } = require('../src/core.cjs');
+const { pageReadFailure, normalizeUrl, agentPageUrl, redactTabForBot, cdpMethodError, normalizeHost, requireActor, requireAgentRead, requireAgentClaim, reviewedHandoff, isAuthorized, hostShouldReload, errorMessage, TAB_UNRESPONSIVE_MESSAGE, requireResponsiveTab, evaluateForTab, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, cdpChallengeSafe, viewerUrl } = require('../src/core.cjs');
 const agentInputModule = require('../src/agent-input.cjs');
 const { isReadOnlyScript } = require('../src/commit-patterns.cjs');
 const batchFlow = require('../src/batch-flow.cjs');
@@ -485,7 +485,7 @@ async function serve() {
     if (action === 'reload') return settle(tab, () => wc.command('Page.reload'));
     const h = await wc.command('Page.getNavigationHistory');
     const e = h.entries[h.currentIndex + (action === 'back' ? -1 : 1)];
-    if (!e) return false;
+    if (!e) throw fail(action === 'back' ? "Cannot go back: no earlier page in this tab's history." : "Cannot go forward: no later page in this tab's history.");
     return settle(tab, () => wc.command('Page.navigateToHistoryEntry', { entryId: e.id }));
   }
   async function actionEffect(tab, opts) {
@@ -535,7 +535,8 @@ async function serve() {
     }
     if (body.action === 'batch') {
       if (depth > 0) throw fail('Batches cannot nest.');
-      const steps = Array.isArray(body.steps) ? body.steps.slice(0, 25) : [];
+      const steps = Array.isArray(body.steps) ? body.steps : [];
+      if (steps.length > 25) throw fail('A batch can hold at most 25 steps; split it.');
       if (!steps.length) throw fail('batch needs a non-empty steps array (max 25).');
       try { batchFlow.validateBatch(steps); } catch (error) { throw fail(error.message); }
       const results = [], started = Date.now(), flow = batchFlow.context(BATCH_BUDGET_MS);
@@ -574,10 +575,13 @@ async function serve() {
       // A read step is the model's own baseline, so it must not plant the doc
       // marker: on a fresh document the missing marker is what lets the final
       // effect report the navigation it observed.
-      const data = await cachedSnapshot(code => { requireActor(tab, botId, body.epoch, true, overseer); return wc.executeJavaScript(code); }, { maxChars, maxElements: 0, elementMs: 5, mark: false }).catch(() => null);
+      let data;
+      try { data = await cachedSnapshot(code => { requireActor(tab, botId, body.epoch, true, overseer); return wc.executeJavaScript(code); }, { maxChars, maxElements: 0, elementMs: 5, mark: false }); }
+      catch (error) { if (error?.status === 409) throw error; throw pageReadFailure(); }
       requireActor(tab, botId, body.epoch, true, overseer);
-      if (data) { tab.lastRead = data.sameDoc === false ? null : lastReadOf(data); tab.docMarked = tab.docMarked || data.sameDoc === true; }
-      return finish({ text: (data && typeof data.text === 'string' ? data.text : ''), dispatched: true });
+      if (!data || typeof data.text !== 'string') throw pageReadFailure();
+      tab.lastRead = data.sameDoc === false ? null : lastReadOf(data); tab.docMarked = tab.docMarked || data.sameDoc === true;
+      return finish({ text: data.text, dispatched: true });
     }
     if (body.action === 'eval') {
       const code = String(body.code || '');

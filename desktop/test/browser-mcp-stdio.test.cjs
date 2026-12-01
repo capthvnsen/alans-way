@@ -49,6 +49,16 @@ test('tools/list answers without touching the app and every tool has a schema', 
   assert.deepEqual(app.log, []);
 });
 
+test('tool descriptions state batch truncation, host mapping, and shared tabs honestly', { timeout: 15000 }, async (t) => {
+  const { connector } = await rig(t);
+  const { result } = await connector.request('tools/list', {});
+  const tool = (name) => result.tools.find((entry) => entry.name === name);
+  assert.match(tool('cua_alans_way_action').description, /Results\[\] stop at first failure, no placeholders; the reply holds effect and fresh refs; do not snapshot afterwards\./);
+  assert.doesNotMatch(tool('cua_alans_way_action').description, /results\[\] per step/);
+  assert.equal(tool('cua_alans_way_tabs').description, 'List this bot’s owned or shared Chromium tabs, with host and control epochs. Mac and VPS logins are separate; bots on a host share sign-ins.');
+  assert.equal(tool('workspace_computer_action').inputSchema.properties.expect_host.description, 'Use "computer" for mac/windows/linux observation hosts or "vm" for vps. A mismatch means desktop tools moved: call workspace_computer_apps and snapshot there before input; old pids and refs mean nothing on the new host.');
+});
+
 test('an unknown tool is a tool error that names the tool, and nothing is sent', { timeout: 15000 }, async (t) => {
   const { app, connector } = await rig(t);
   const result = await connector.call('cua_alans_way_nope');
@@ -64,6 +74,8 @@ test('arguments are checked against the tool schema before anything is sent', { 
     ['cua_alans_way_action', action({ action: 'format_disk' }), /action/],
     ['cua_alans_way_action', { tabId: 'tab1', epoch: 3 }, /action/],
     ['cua_alans_way_action', action({ steps: 'click' }), /steps/],
+    ['cua_alans_way_action', action({ action: 'batch', steps: Array(26).fill({ action: 'read' }) }), /steps.*at most 25/],
+    ['workspace_computer_action', { pid: 5, action: 'batch', steps: Array(26).fill({ action: 'click', x: 1, y: 2 }) }, /steps.*at most 25/],
     ['cua_alans_way_snapshot', { tabId: 'tab1', maxChars: '9' }, /maxChars/],
     ['cua_alans_way_screenshot', { tabId: 'tab1', format: 'gif' }, /format/],
     ['cua_alans_way_open', { url: 42 }, /url/],
