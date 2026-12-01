@@ -55,6 +55,7 @@ const { describeBuild, readBuildInfo } = require('./build-channel.cjs');
 const { createAgentInput, withTimeout, PREFLIGHT_READY, APPROVED, refuseChallenge, tintScript, botAccent, boundedJs, readJs, frameOf, INPUT_ACTIONS } = require('./agent-input.cjs');
 const { createHermesHub } = require('./hermes-hub.cjs');
 const { createActivityTracker } = require('./activity.cjs');
+const { createActivityBackoff } = require('./activity-backoff.cjs');
 const { createSitePermissions } = require('./site-permissions.cjs');
 const { screenshotClip } = require('./cdp.cjs');
 const { listReadExpression, cachedSnapshot, settleSnapshot, readEffect, passCloudflare, challengeProbeExpression, checkpointExpression, restoreExpression, followUpInstallExpression, lastReadOf } = require('./browser-page.cjs');
@@ -225,7 +226,7 @@ const avatarStore = createAvatarStore({ root: ROOT, nativeImage, dialog, getWind
 const agentInput = createAgentInput({ command: browserCommand,
   requireActor: (tab, botId, epoch, mutate) => requireActor(tab, botId, epoch, mutate, isOverseer(botId)),
   isVisible: (tab) => tab.host === win && win.isVisible() && !win.isMinimized(),
-  botName: (id) => nameForBot(id) || 'Agent', onBusy: () => broadcast() });
+  botName: (id) => nameForBot(id) || 'Agent', onBusy: () => { activityLoopWake(); broadcast(); } });
 const activity = createActivityTracker();
 const sitePermissions = createSitePermissions({ getPreferences: () => prefs, savePreferences: () => { savePreferences(); broadcast(); },
   canRequest: (wc) => {
@@ -252,6 +253,7 @@ const downloadStore = createDownloadStore({ getPreferences: () => prefs, savePre
     message: `Open ${name}?`, detail: 'This file can run programs on your computer. Only open it if you trust where it came from.' })).response === 1 });
 const recordings = recorder.createRecordingStore(path.join(app.getPath('userData'), 'recordings'));
 let pointerFeed, activityTimer, idleTimer, captchaTimer, onlineTimer;
+let activityLoopWake = () => {};
 
 function readPreferences() {
   const defaults = { bots: [], order: [], hidden: [], selectedBotId: '', accountId: '', remoteUrl: '', hermesWebappUrl: '', chatSurface: '', nativeTransport: '', remotePlatform: 'linux', chatWidth: 490, showBots: true, showBrowser: true, savedTabs: [], avatarLibrary: [], avatarPreferences: {}, locationDefault: 'approximate', sitePermissions: {}, browserExtensions: [], vpsBrowser: {}, agentIdleMinutes: 15, agentLastTabs: {}, canvasTabs: {}, chatSurfaces: {}, nativeSessions: {}, unifiedThread: false, unifiedThreads: {}, handoffs: [], downloads: [], updateSnoozedUntil: 0, releaseChannel: 'stable', vmUpdates: {}, versionCache: {}, desktopTrustedBots: [],
@@ -640,7 +642,7 @@ function sendState() {
     if (remoteView && !remoteView.webContents.isDestroyed()) remoteView.webContents.send('workspace:state', state);
   }
   const signature = JSON.stringify(computeBotWork());
-  if (signature !== lastBotWorkSignature) sendBotWork();
+  if (signature !== lastBotWorkSignature) { activityLoopWake(); sendBotWork(); }
 }
 // Tab titles, loading and activity fire in bursts; at most one send per frame.
 const scheduleState = coalesce(sendState, 16);
@@ -3057,7 +3059,7 @@ function registerIpc() {
   });
   ipcMain.on('telegram:activity', (event, packet) => {
     if (event.sender !== telegramView?.webContents || event.senderFrame !== event.sender.mainFrame || !event.sender.getURL().startsWith(TELEGRAM)) return;
-    if (activity.ingest(packet)) broadcast();
+    if (activity.ingest(packet)) { activityLoopWake(); broadcast(); }
   });
   // The preload pulls the work map after attaching its listener so a send that
   // raced a reload can never wedge the signature dedup.
@@ -3679,6 +3681,7 @@ function startApi() {
       await settleWithin(loadPendingTab(tab), PENDING_LOAD_WAIT_MS);
       if (req.method === 'GET' && !match[2]) return send(200, describeTab(tab, true));
       tab.lastAgentActivity = Date.now();
+      activityLoopWake();
       // A bounded backlog of pending reads per tab: a bot cannot stack up
       // snapshots or screenshots that would drain after a human takeover.
       if (req.method === 'GET' && (match[2] === 'snapshot' || match[2] === 'screenshot')) {
@@ -3766,7 +3769,7 @@ function startApi() {
             throw takeoverError(error);
           } finally { if (!wc.isDestroyed()) wc.off('did-start-navigation', onMove); }
         }, TAB_ACTION_MS, () => { closed = true; });
-        action.then(() => {}, () => {}).finally(() => { tab.pendingActions--; tab.lastAgentActivity = Date.now(); });
+        action.then(() => {}, () => {}).finally(() => { tab.pendingActions--; tab.lastAgentActivity = Date.now(); activityLoopWake(); });
         tab.queue = tail;
         const result = await action;
         // The bot is acting on the tab again; human_returned has done its job.
@@ -4025,15 +4028,22 @@ function createWindow() {
     send: (point) => { if (win && !win.isDestroyed()) win.webContents.send('workspace:pointer', point); },
   });
   pointerFeed.setVisible(windowVisible());
+  const activityBackoff = createActivityBackoff();
+  activityLoopWake = () => { activityBackoff.wake(); scheduleActivity(); };
   function scheduleActivity() {
     clearTimeout(activityTimer);
     if (isQuitting) return;
     const hasAgentTab = [...tabs.values()].some((t) => t.controller === 'agent') || [...vpsTabs.values()].some((t) => t.controller === 'agent');
-    const delay = !windowVisible() && !activity.hasActive() && !hasAgentTab ? 5000 : 500;
+    const delay = activityBackoff.delay({
+      visible: windowVisible(),
+      active: activity.hasActive(),
+      hasAgentTab,
+      working: JSON.stringify(computeBotWork()) !== '{}',
+    });
     activityTimer = setTimeout(() => {
       const expired = activity.hasActive() ? activity.expire() : false;
       const workChanged = (hasAgentTab || lastBotWorkSignature !== '{}') && JSON.stringify(computeBotWork()) !== lastBotWorkSignature;
-      if (expired || workChanged) broadcast();
+      if (expired || workChanged) { activityBackoff.wake(); broadcast(); }
       scheduleActivity();
     }, delay);
     activityTimer.unref();

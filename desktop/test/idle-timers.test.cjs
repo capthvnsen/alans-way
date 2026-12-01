@@ -89,3 +89,29 @@ test('activity tracker reports hasActive only when bridge or action leases exist
   tracker.expire(20000);
   assert.equal(tracker.hasActive(), false);
 });
+
+test('activity loop backs off when visible and quiet, but never while activity or bot work is live', () => {
+  const { createActivityBackoff } = require('../src/activity-backoff.cjs');
+  let clock = 1000;
+  const backoff = createActivityBackoff({ now: () => clock, activeMs: 10, idleMs: 40, idleAfterMs: 100, hiddenMs: 200 });
+  const quiet = { visible: true, active: false, hasAgentTab: true, working: false };
+
+  assert.equal(backoff.delay(quiet), 10);
+  clock += 99;
+  assert.equal(backoff.delay(quiet), 10);
+  clock += 1;
+  assert.equal(backoff.delay(quiet), 40, 'visible quiet polling slows after the idle threshold');
+
+  backoff.wake();
+  assert.equal(backoff.delay(quiet), 10, 'an activity signal restores the sharp cadence');
+  clock += 150;
+  assert.equal(backoff.delay({ ...quiet, working: true }), 10, 'bot work never backs off while visible');
+
+  clock += 150;
+  assert.equal(backoff.delay(quiet), 10, 'live work restarted the quiet clock');
+  clock += 100;
+  assert.equal(backoff.delay({ ...quiet, active: true }), 10, 'Telegram activity never backs off while visible');
+
+  assert.equal(backoff.delay({ visible: false, active: false, hasAgentTab: false, working: false }), 200, 'hidden quiet polling keeps the slower hidden cadence');
+  assert.equal(backoff.delay({ visible: false, active: false, hasAgentTab: true, working: false }), 10, 'an agent tab still keeps hidden polling sharp');
+});
