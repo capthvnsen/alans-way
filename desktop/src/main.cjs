@@ -297,7 +297,10 @@ const prefsSaver = createSaver({
   },
   onError: (error) => logError('preferences', error),
 });
-function savePreferences() { prefsSaver.flush(); }
+function savePreferences() {
+  const result = prefsSaver.flush();
+  if (result === 'written' || result === 'unchanged') syncVpsPolling();
+}
 function savePreferencesSoon() { prefsSaver.schedule(); }
 // Delivery must not start, or a restart be offered, before its record is durable.
 function saveUpdateReport() {
@@ -2097,7 +2100,6 @@ function setServerConfig(config, target = prefs) {
     }
     if (target === prefs) setTimeout(checkVersionsWhenIdle, 0);
   }
-  if (target === prefs) syncVpsPolling();
   return changed;
 }
 // Keeping a DIY model never writes credentials or restarts a running gateway.
