@@ -107,6 +107,27 @@ test('a message is on disk before send is acknowledged and before its request le
   assert.deepEqual(seen, [[['sending', 1]]], 'the attempt is on disk before the request leaves');
 });
 
+test('the initial queue write reports failure, rejects the send, and keeps nothing queued', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'native-chat-queue-'));
+  fs.writeFileSync(path.join(dir, 'native-chat-queue'), 'a file blocks the queue directory');
+  const r = rig({ dir, ready: false });
+
+  await assert.rejects(r.chat.command('send', { sessionId: SID, text: 'not acknowledged' }), /Could not save that message\. Check free disk space and try again\./);
+  assert.deepEqual(r.rows(), [], 'the unwritten item leaves the in-memory thread too');
+  assert.equal(r.chat.getState().sessions.length > 0, true, 'the existing conversation itself stays');
+});
+
+test('a later queue rewrite failure is visible in the conversation', async () => {
+  const r = rig({ ready: false });
+  await r.chat.command('send', { sessionId: SID, text: 'queued' });
+  const queueDir = path.join(r.dir, 'native-chat-queue');
+  fs.renameSync(queueDir, `${queueDir}-saved`);
+  fs.writeFileSync(queueDir, 'a file blocks later rewrites');
+
+  r.chat.command('cancel', { sessionId: SID, localId: r.rows()[0].id });
+  assert.equal(r.chat.getState().thread.notice, 'Could not save that message. Check free disk space and try again.');
+});
+
 test('a cancelled message leaves the disk at once, so a crash right after does not bring it back', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'native-chat-queue-'));
   const r = rig({ dir, ready: false });

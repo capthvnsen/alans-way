@@ -20,6 +20,7 @@
     onRetry = () => {},
     onDelete = () => {},
     onCancel = () => {},
+    onStop = () => {},
     onCopy = () => {},
     onOpenLink = () => {},
     onOpenHermesDesktop = () => {},
@@ -57,6 +58,9 @@
     const jump = button('nc-jump hidden', 'Jump to latest', () => { pinned = true; toBottom(); jump.classList.add('hidden'); });
     const middle = el('div', 'nc-body');
     middle.append(scroller, jump);
+    const hint = el('div', 'nc-hint hidden', 'Wait for the reply to finish, or press Stop');
+    hint.setAttribute('role', 'status');
+    middle.append(hint);
     const sendNote = el('div', 'uc-send-note hidden');
     sendNote.setAttribute('role', 'status');
     const composer = el('form', 'nc-composer uc-composer');
@@ -78,7 +82,11 @@
     sendBtn.title = 'Send';
     sendBtn.setAttribute('aria-label', 'Send');
     sendBtn.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></svg>';
-    composer.append(textarea, viaWrap, sendBtn);
+    const stopBtn = button('nc-stop hidden', '', () => onStop());
+    stopBtn.title = 'Stop';
+    stopBtn.setAttribute('aria-label', 'Stop');
+    stopBtn.append(el('span', 'nc-stop-square'));
+    composer.append(textarea, viaWrap, sendBtn, stopBtn);
     root.append(head, laneNotice, bindRow, middle, sendNote, composer);
 
     const botKey = () => currentBot || 'new';
@@ -91,11 +99,17 @@
       return lane && laneState(lane).sendable ? lane : '';
     };
 
-    function sendText(text) {
+    async function sendText(text, fromComposer = false) {
       const lane = sendLane();
       if (!String(text).trim() || !lane) return;
+      const key = botKey();
       pinned = true;
-      onSend({ lane, text: String(text) });
+      try { await onSend({ lane, text: String(text) }); }
+      catch {
+        if (!fromComposer || drafts.get(key)) return;
+        drafts.set(key, String(text));
+        if (botKey() === key && !textarea.value) { textarea.value = String(text); grow(); }
+      }
     }
     const ctx = {
       openLink: (url) => onOpenLink(url),
@@ -132,10 +146,17 @@
         textarea.value = '';
         drafts.delete(botKey());
         grow();
-        sendText(text);
+        sendText(text, true);
       },
     });
     const grow = composerKeys.grow;
+    let hintTimer;
+    textarea.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || event.shiftKey || composerKeys.composing() || event.isComposing || !state?.streaming || !textarea.value.trim()) return;
+      hint.classList.remove('hidden');
+      clearTimeout(hintTimer);
+      hintTimer = setTimeout(() => hint.classList.add('hidden'), 4000);
+    });
 
     function laneTag(lane, quiet) {
       return el('span', quiet ? 'uc-lane-tag quiet' : 'nc-pill uc-lane-tag', labelOf(lane));
@@ -392,10 +413,13 @@
 
     function renderComposer() {
       const lane = sendLane();
-      textarea.disabled = !lane;
+      const running = !!state?.streaming;
+      textarea.disabled = !lane && !running;
       sendBtn.disabled = !lane;
-      sendNote.textContent = lane ? '' : noSendReason();
-      sendNote.classList.toggle('hidden', !!lane);
+      sendBtn.classList.toggle('hidden', running);
+      stopBtn.classList.toggle('hidden', !running);
+      sendNote.textContent = lane || running ? '' : noSendReason();
+      sendNote.classList.toggle('hidden', !!lane || running);
       const entries = laneEntries();
       viaButton.disabled = !entries.length;
       viaButton.textContent = state?.sendVia ? `via ${labelOf(state.sendVia)}` : 'Send via';

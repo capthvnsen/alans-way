@@ -14,13 +14,15 @@ async function until(check, why = 'condition') {
 }
 
 function fakeClient({ sessions = [], histories = {}, secret = '' } = {}) {
+  const calls = [];
   return {
-    secret,
+    calls, secret,
     async getMessages(id, { limit = 200, offset = 0 } = {}) {
       const rows = histories[id] || [], end = Math.max(0, rows.length - offset);
       return { data: rows.slice(Math.max(0, end - limit), end) };
     },
     async listSessions({ limit = 200, offset = 0, title, includeHidden } = {}) {
+      calls.push({ method: 'listSessions', limit, offset, title, includeHidden });
       let rows = sessions.filter((s) => !title || s.title === title);
       if (!(title && includeHidden)) rows = rows.filter((s) => !s.hidden);
       return { data: rows.slice(offset, offset + limit), has_more: rows.length > offset + limit };
@@ -76,6 +78,7 @@ function controllerHarness({ sessions = [], histories = {}, bindings = {}, nativ
   const saved = [];
   const timerControl = fakeTimers();
   const states = [];
+  const now = { ms: 1700000000000 };
   let visible = true;
   const controller = createUnifiedController({
     nativeChat: native,
@@ -86,8 +89,9 @@ function controllerHarness({ sessions = [], histories = {}, bindings = {}, nativ
     notify: (state) => states.push(state),
     timers: timerControl,
     intervalMs: 5000,
+    now: () => now.ms,
   });
-  return { controller, client, native, saved, states, timerControl, bindings, setVisible: (value) => { visible = value; controller.syncVisibility(); } };
+  return { controller, client, native, saved, states, timerControl, bindings, now, setVisible: (value) => { visible = value; controller.syncVisibility(); } };
 }
 
 async function ready(controller) {
@@ -122,6 +126,39 @@ test('Hermes controller messages merge with Telegram rows in time order and send
   await assert.rejects(() => h.controller.command('send', { lane: 'telegram', text: 'no' }), /Sending via Telegram comes later/);
 });
 
+test('showing a prepared entry reopens its Bot Chat after native chat moved away', async () => {
+  const h = controllerHarness({ nativeMessages: [{ id: 2, role: 'assistant', text: 'shared bot reply', ts: 20 }] });
+  h.controller.show({ botId: '1001', botName: 'Atlas' });
+  await ready(h.controller);
+  assert.equal(h.native._state.activeId, 'local-bot');
+
+  h.controller.hide();
+  await h.native.command('open', { sessionId: 'api_other' });
+  h.native._state.thread = { sessionId: 'api_other', messages: [] };
+  h.controller.show({ botId: '1001', botName: 'Atlas' });
+
+  assert.equal(h.native._state.activeId, 'local-bot');
+  assert.deepEqual(h.controller.state().messages.map((m) => m.text), ['shared bot reply']);
+});
+
+test('an active Bot Chat reply makes the Hermes lane not sendable', async () => {
+  const h = controllerHarness({ nativeMessages: [{ id: 2, role: 'assistant', text: 'before', ts: 20 }] });
+  h.controller.show({ botId: '1001', botName: 'Atlas' });
+  await ready(h.controller);
+  h.native._state.run = { status: 'running', text: 'working', tool: '', messageId: 'msg-1' };
+  h.controller.noteNative();
+
+  const lane = h.controller.state().lanes['hermes-desktop'];
+  assert.equal(lane.sendable, false);
+  assert.equal(lane.reason, 'Wait for the reply, or stop it, before sending again.');
+  assert.deepEqual(h.controller.state().streaming, { lane: 'hermes-desktop', text: 'working' });
+  const sends = h.native.calls.filter(([name]) => name === 'send').length;
+  await assert.rejects(() => h.controller.command('send', { lane: 'hermes-desktop', text: 'typed while busy' }), /Wait for the reply, or stop it/);
+  assert.equal(h.native.calls.filter(([name]) => name === 'send').length, sends);
+  await h.controller.command('stop', {});
+  assert.deepEqual(h.native.calls.filter(([name]) => name === 'stop'), [['stop', { sessionId: 'local-bot' }]]);
+});
+
 test('a Telegram read failure leaves the Hermes lane live and keeps older Telegram rows', async () => {
   const histories = { telegram_1: [row('telegram_1', 1, 'user', 'kept telegram row', 10)] };
   const h = controllerHarness({
@@ -149,6 +186,40 @@ test('Telegram auto-binding happens only for exactly one candidate', async () =>
     assert.equal(h.controller.state().lanes.telegram.health, expected ? 'live' : 'unavailable');
     assert.deepEqual(h.saved, expected ? [['1001', expected]] : []);
   }
+});
+
+test('an unbound visible pane re-lists Telegram candidates on refresh, auto-binds exactly one, and throttles the listing', async () => {
+  const emerging = session('telegram_late', 'telegram', { hidden: true });
+  const second = session('telegram_second', 'telegram', { hidden: true });
+  const h = controllerHarness({ sessions: [emerging, second], histories: { telegram_late: [row('telegram_late', 1, 'user', 'late arrival', 10)] } });
+  h.controller.show({ botId: '1001', botName: 'Atlas' });
+  await ready(h.controller);
+  assert.equal(h.controller.state().telegramBound, false);
+  assert.deepEqual(h.controller.state().telegramCandidates, []);
+  const listCount = () => h.client.calls.filter((call) => call.method === 'listSessions').length;
+
+  emerging.hidden = false;
+  second.hidden = false;
+  h.now.ms += 30001;
+  const before = listCount();
+  h.timerControl.timers[0].fn();
+  await until(() => h.controller.state().telegramCandidates?.length === 2, 'late Telegram candidates listed');
+  assert.equal(h.controller.state().telegramBound, false, 'two candidates are never guessed');
+  assert.deepEqual(h.saved, []);
+  assert.ok(listCount() > before, 'the refresh tick listed candidates again');
+
+  const listed = listCount();
+  h.timerControl.timers[0].fn();
+  await tick(); await tick();
+  assert.equal(listCount(), listed, 'a second immediate tick is inside the throttle window');
+
+  second.hidden = true;
+  h.now.ms += 30001;
+  h.timerControl.timers[0].fn();
+  await until(() => h.controller.state().telegramBound === true, 'the only visible Telegram candidate auto-bound');
+  assert.deepEqual(h.saved, [['1001', 'telegram_late']]);
+  assert.equal(h.controller.state().lanes.telegram.health, 'live');
+  assert.deepEqual(h.controller.state().messages.map((m) => m.text), ['late arrival']);
 });
 
 test('an existing Telegram binding is used without guessing and sendVia stays Hermes', async () => {

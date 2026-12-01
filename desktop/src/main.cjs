@@ -222,7 +222,7 @@ let isQuitting = false;
 let bundleWarningDismissed = false;
 const runningBundle = () => process.platform === 'darwin' && app.isPackaged ? macUpdate.bundleLocation(path.resolve(process.execPath, '../../..'), app.getName()) : null;
 let backgroundCaptureQueue = Promise.resolve();
-const avatarStore = createAvatarStore({ root: ROOT, nativeImage, dialog, getWindow: () => win, getPreferences: () => prefs });
+const avatarStore = createAvatarStore({ root: ROOT, nativeImage, dialog, getWindow: () => win, getPreferences: () => prefs, fileRoot: app.getPath('userData') });
 const agentInput = createAgentInput({ command: browserCommand,
   requireActor: (tab, botId, epoch, mutate) => requireActor(tab, botId, epoch, mutate, isOverseer(botId)),
   isVisible: (tab) => tab.host === win && win.isVisible() && !win.isMinimized(),
@@ -1608,7 +1608,7 @@ async function openTelegramUsername(username) {
   openingTelegramUsername = true;
   try {
     const result = await boundedJs(telegramView.webContents, openUsernameScript(username), 20000);
-    const bot = sanitizeBots([result?.bot])[0];
+    const bot = avatarStore.prepareBot(sanitizeBots([result?.bot])[0]);
     if (result?.ok !== true || !bot || bot.username.toLowerCase() !== username.toLowerCase()) {
       throw new Error(result?.error || `Telegram could not open @${username}. Try again.`);
     }
@@ -3040,7 +3040,7 @@ function registerIpc() {
     if (value.accountId && /^\d+$/.test(value.accountId)) {
       if (prefs.accountId && prefs.accountId !== value.accountId) { prefs.bots = []; prefs.order = []; prefs.hidden = []; prefs.selectedBotId = ''; prefs.avatarPreferences = {}; }
       prefs.accountId = value.accountId;
-      const bots = sanitizeBots(value.bots);
+      const bots = sanitizeBots(value.bots).map((bot) => avatarStore.prepareBot(bot));
       const merged = new Map(prefs.bots.map((bot) => [bot.id, bot]));
       bots.forEach((bot) => merged.set(bot.id, bot));
       prefs.bots = [...merged.values()];
@@ -4150,6 +4150,7 @@ else {
   app.whenReady().then(async () => {
     bootTimer.mark('app-ready');
     prefs = readPreferences(); prefs.remoteControl = false;
+    if (avatarStore.migrate()) savePreferences();
     bootTimer.mark('prefs-loaded');
     if (pinOnboarding(prefs)) savePreferences();
     hermesHub = createHermesHub({
