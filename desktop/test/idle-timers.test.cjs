@@ -1,6 +1,9 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 const { createPointerFeed, createFeaturePoller } = require('../src/shell-support.cjs');
 const { createActivityTracker, ACTIVITY_SOURCE } = require('../src/activity.cjs');
 
@@ -185,4 +188,40 @@ test('delayed feature poller waits for its interval and stops cleanly', async ()
   configured = false;
   poller.sync();
   assert.equal(host.jobs.size, 0);
+});
+
+function telegramPreloadTimerFixture() {
+  const ipcHandlers = {}, windowListeners = {};
+  const intervals = [], clearedIntervals = [], timeouts = [], clearedTimeouts = [];
+  const context = vm.createContext({
+    require: (name) => name === 'electron'
+      ? { ipcRenderer: { on(channel, callback) { ipcHandlers[channel] = callback; }, send() {} }, contextBridge: { executeInMainWorld() {} } }
+      : require(path.join(__dirname, '../src', name)),
+    location: { origin: 'https://web.telegram.org', pathname: '/other', href: 'https://web.telegram.org/other', hash: '' },
+    window: { addEventListener(name, callback) { windowListeners[name] = callback; } },
+    navigator: { onLine: true }, URL,
+    document: { createElement: () => ({ }), head: { appendChild() {} }, querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, body: { classList: { toggle() {} } } },
+    setTimeout(callback, ms) { const token = { callback, ms }; timeouts.push(token); return token; },
+    clearTimeout(token) { if (token) clearedTimeouts.push(token); },
+    setInterval(callback, ms) { const token = { callback, ms }; intervals.push(token); return token; },
+    clearInterval(token) { if (token) clearedIntervals.push(token); },
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/telegram-preload.cjs'), 'utf8'), context);
+  return { ipcHandlers, windowListeners, intervals, clearedIntervals, timeouts, clearedTimeouts };
+}
+
+test('telegram activity heartbeat stops in the hidden poll tier and resumes when visible', () => {
+  const fixture = telegramPreloadTimerFixture();
+  fixture.windowListeners.DOMContentLoaded();
+  assert.equal(fixture.intervals.length, 1, 'visible polling starts the heartbeat');
+  assert.equal(fixture.timeouts.length, 1, 'visible polling starts the catalog poll');
+
+  fixture.ipcHandlers['workspace:poll-tier']({}, 'hidden');
+  assert.deepEqual(fixture.clearedIntervals, [fixture.intervals[0]], 'hiding clears the heartbeat');
+  assert.equal(fixture.intervals.length, 1, 'hiding starts no replacement heartbeat');
+  assert.deepEqual(fixture.clearedTimeouts, [fixture.timeouts[0]], 'hiding clears the page-owned catalog poll');
+
+  fixture.ipcHandlers['workspace:poll-tier']({}, 'idle');
+  assert.equal(fixture.intervals.length, 2, 'returning to a visible tier restarts the heartbeat');
+  assert.equal(fixture.timeouts.length, 2, 'returning to a visible tier restarts the catalog poll');
 });
