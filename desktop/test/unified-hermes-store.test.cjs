@@ -116,6 +116,28 @@ test('refresh reads only the latest page and keeps rows already loaded', async (
   assert.deepEqual(store.snapshot().messages.map((m) => m.text), ['m4', 'm5', 'm6'], 'the earlier page stays after the newest page moves on');
 });
 
+test('refresh pages backward when the newest page does not overlap rows already held', async () => {
+  const rows = [1, 2].map((id) => row('api_1', id, 'user', `m${id}`, id));
+  const client = fakeClient({ histories: { api_1: rows } });
+  const store = createUnifiedHermesStore({ client, bindings: { nativeSessionId: 'api_1' }, pageSize: 2 });
+  await store.refresh();
+  rows.push(...[3, 4, 5, 6].map((id) => row('api_1', id, 'user', `m${id}`, id)));
+  await store.refresh();
+  assert.deepEqual(client.calls.filter((c) => c.method === 'getMessages').map((c) => [c.limit, c.offset]), [[2, 0], [2, 0], [2, 2], [2, 4]]);
+  assert.deepEqual(store.snapshot().messages.map((m) => m.text), ['m1', 'm2', 'm3', 'm4', 'm5', 'm6'], 'back-paging fills the gap instead of leaving one');
+});
+
+test('refresh drops rows already held when five back pages still do not overlap', async () => {
+  const rows = [1, 2].map((id) => row('api_1', id, 'user', `m${id}`, id));
+  const client = fakeClient({ histories: { api_1: rows } });
+  const store = createUnifiedHermesStore({ client, bindings: { nativeSessionId: 'api_1' }, pageSize: 2 });
+  await store.refresh();
+  rows.push(...[3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((id) => row('api_1', id, 'user', `m${id}`, id)));
+  await store.refresh();
+  assert.deepEqual(client.calls.filter((c) => c.method === 'getMessages').map((c) => [c.limit, c.offset]), [[2, 0], [2, 0], [2, 2], [2, 4], [2, 6], [2, 8]]);
+  assert.deepEqual(store.snapshot().messages.map((m) => m.text), ['m3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', 'm12'], 'the unreachable older cache is dropped rather than shown across a silent hole');
+});
+
 test('candidates groups sessions by lane and marks only one Telegram candidate without choosing among two', async () => {
   const local = session('local-1', 'local', { title: 'Desktop chat' });
   const botChat = session('local-bot', 'local', { title: 'Bot Chat', hidden: true });

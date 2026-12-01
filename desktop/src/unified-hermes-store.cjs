@@ -4,7 +4,7 @@ const { normalizeRows, mergeThread, laneOfSession } = require('./unified-thread.
 
 const LANES = Object.freeze(['telegram', 'hermes-desktop', 'native']);
 const BINDING_KEYS = Object.freeze({ telegram: 'telegramSessionId', 'hermes-desktop': 'hermesSessionId', native: 'nativeSessionId' });
-const PAGE = 200, SESSION_PAGE = 200, BOT_CHAT = 'Bot Chat';
+const PAGE = 200, SESSION_PAGE = 200, BACK_PAGE_LIMIT = 5, BOT_CHAT = 'Bot Chat';
 const SESSION_ID = /^[\w.-]{1,128}$/;
 const SIGNIN_CODES = new Set(['unauthorized', 'signin', 'session_expired', 'needs_signin', 'auth_failed']);
 const str = (value, max = 4000) => typeof value === 'string' ? value.slice(0, max) : '';
@@ -19,9 +19,21 @@ function createUnifiedHermesStore({ client, bindings = {}, pageSize = PAGE } = {
   }));
   let activeRefresh = null;
 
-  async function readLatest(sessionId) {
-    const body = await client.getMessages(sessionId, { limit: pageSize, offset: 0, order: 'latest' });
-    return Array.isArray(body?.data) ? body.data : [];
+  async function readLatest(sessionId, heldMessages = []) {
+    const heldIds = new Set(heldMessages.map((message) => message?.rowId).filter(Number.isSafeInteger));
+    const rows = [];
+    let overlaps = !heldIds.size;
+    for (let page = 0; page < BACK_PAGE_LIMIT; page++) {
+      const body = await client.getMessages(sessionId, { limit: pageSize, offset: page * pageSize, order: 'latest' });
+      const data = Array.isArray(body?.data) ? body.data : [];
+      rows.push(...data);
+      if (!heldIds.size || data.some((row) => heldIds.has(row?.id))) {
+        if (heldIds.size) overlaps = true;
+        break;
+      }
+      if (data.length < pageSize) break;
+    }
+    return { rows, overlaps };
   }
 
   async function refreshNow() {
@@ -34,9 +46,11 @@ function createUnifiedHermesStore({ client, bindings = {}, pageSize = PAGE } = {
       }
       entry.health = 'syncing';
       try {
-        // Refresh is capped to the newest page; rows already shown stay, so an
-        // active lane never drops older history out from under the reader.
-        entry.messages = mergeThread([normalizeRows(lane, entry.sessionId, await readLatest(entry.sessionId)), entry.messages]);
+        // Rows already shown stay when the newest pages connect to them; if a
+        // capped backward scan cannot connect them, the unreachable cache is dropped.
+        const latest = await readLatest(entry.sessionId, entry.messages);
+        const fresh = normalizeRows(lane, entry.sessionId, latest.rows);
+        entry.messages = latest.overlaps ? mergeThread([fresh, entry.messages]) : mergeThread([fresh]);
         entry.health = 'live';
       } catch (error) {
         entry.health = healthOfError(error);
