@@ -3404,8 +3404,11 @@ async function performStep(tab, body, botId, depth, isAborted) {
   requireResponsiveTab(tab);
   const wc = tab.view.webContents;
   if (depth === 0) await syncDialogGuard(tab);
-  if (depth === 0 && body.action === 'batch' && Array.isArray(body.steps)) {
-    try { batchFlow.validateBatch(body.steps.slice(0, 25), { approved: body.approval !== undefined }); } catch (error) { throw Object.assign(error, { status: 400 }); }
+  if (depth === 0 && body.action === 'batch') {
+    const steps = Array.isArray(body.steps) ? body.steps : [];
+    if (steps.length > 25) throw Object.assign(new Error('A batch can hold at most 25 steps; split it.'), { status: 400 });
+    if (!steps.length) throw Object.assign(new Error('batch needs a non-empty steps array (max 25).'), { status: 400 });
+    try { batchFlow.validateBatch(steps, { approved: body.approval !== undefined }); } catch (error) { throw Object.assign(error, { status: 400 }); }
   }
   if (depth === 0) agentInput.approve(tab, body);
   const reply = (payload) => depth > 0 ? payload : actionReply(tab, payload);

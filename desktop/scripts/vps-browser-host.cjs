@@ -524,8 +524,11 @@ async function serve() {
     const wc = tab.view.webContents;
     requireActor(tab, botId, body.epoch, true, overseer);
     requireResponsiveTab(tab);
-    if (depth === 0 && body.action === 'batch' && Array.isArray(body.steps)) {
-      try { batchFlow.validateBatch(body.steps.slice(0, 25), { approved: body.approval !== undefined }); } catch (error) { throw fail(error.message); }
+    if (depth === 0 && body.action === 'batch') {
+      const steps = Array.isArray(body.steps) ? body.steps : [];
+      if (steps.length > 25) throw fail('A batch can hold at most 25 steps; split it.');
+      if (!steps.length) throw fail('batch needs a non-empty steps array (max 25).');
+      try { batchFlow.validateBatch(steps, { approved: body.approval !== undefined }); } catch (error) { throw fail(error.message); }
     }
     if (depth === 0) input.approve(tab, body);
     const finish = async (payload, opts) => depth > 0 ? { ...payload, ...(opts?.clicked ? { clicked: opts.clicked } : {}) } : { ...payload, ...(await actionEffect(tab, { ...opts, held: body.generation })) };
