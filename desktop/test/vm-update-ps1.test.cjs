@@ -197,3 +197,175 @@ for (const mode of ['npm', 'hook']) {
     assert.equal(fs.readFileSync(path.join(state, 'npm.log'), 'utf8').trim().split(/\r?\n/).length, 2, 'dependencies reinstalled for the old checkout');
   });
 }
+
+// The Scheduled Task and loopback status cmdlets are functions in a small
+// wrapper scope, so PowerShell resolves these fakes inside vm-update.ps1
+// without touching the real task scheduler or network. The fake broker answers
+// from the checkout package whenever the fake task is marked running.
+function makeBrokerFixture(dir, checkout) {
+  const bin = path.join(dir, 'broker-bin'), state = path.join(dir, 'broker-state'), data = path.join(dir, 'broker-data');
+  const hermesHome = path.join(dir, 'hermes-home');
+  for (const d of [bin, state, data, hermesHome]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(state, 'running'), 'fixture');
+  fs.writeFileSync(path.join(data, 'config.json'), '{}');
+  fs.writeFileSync(path.join(data, 'connection.json'), '{"url":"http://127.0.0.1:9465","token":"fixture"}');
+  fs.writeFileSync(path.join(bin, 'npm.cmd'), '@echo off\r\necho ci>>"%FAKE_NPM_LOG%"\r\nexit /b 0\r\n');
+  fs.writeFileSync(path.join(bin, 'hermes.cmd'), '@echo off\r\nexit /b 0\r\n');
+  const wrapper = path.join(dir, 'run-update.ps1');
+  const fakes = String.raw`
+function Get-ScheduledTask {
+  [CmdletBinding()]
+  param($TaskName)
+  if ($TaskName -ne 'AlansWay_Browser') { throw "unexpected task $TaskName" }
+  return [pscustomobject]@{ TaskName = $TaskName }
+}
+function Stop-ScheduledTask {
+  [CmdletBinding()]
+  param($TaskName)
+  Add-Content (Join-Path $env:FAKE_TASK_STATE 'task.log') "stop $TaskName"
+  Remove-Item (Join-Path $env:FAKE_TASK_STATE 'running') -Force -ErrorAction SilentlyContinue
+}
+function Start-ScheduledTask {
+  [CmdletBinding()]
+  param($TaskName)
+  Add-Content (Join-Path $env:FAKE_TASK_STATE 'task.log') "start $TaskName"
+  if ($env:FAKE_TASK_FAIL_FIRST_START -and -not (Test-Path (Join-Path $env:FAKE_TASK_STATE 'start-failed-once'))) {
+    New-Item (Join-Path $env:FAKE_TASK_STATE 'start-failed-once') -ItemType File -Force | Out-Null
+    throw 'simulated start failure'
+  }
+  Set-Content (Join-Path $env:FAKE_TASK_STATE 'running') 'running'
+}
+function Invoke-RestMethod {
+  [CmdletBinding()]
+  param($Uri, $Headers, $TimeoutSec)
+  if (-not (Test-Path (Join-Path $env:FAKE_TASK_STATE 'running'))) { throw 'broker is not running' }
+  $pkg = Get-Content (Join-Path $env:FAKE_CHECKOUT 'desktop/package.json') -Raw | ConvertFrom-Json
+  $version = [string]$pkg.version
+  if ($env:FAKE_STATUS_VERSION) { $version = $env:FAKE_STATUS_VERSION }
+  return [pscustomobject]@{ version = $version; busy = $false }
+}
+`;
+  // Put the fakes and the real script in one script scope: command resolution
+  // then deterministically finds the functions before the real cmdlets.
+  fs.writeFileSync(wrapper, `${fakes}
+${fs.readFileSync(SCRIPT, 'utf8')}`);
+  return { bin, state, data, wrapper, hermesHome };
+}
+
+function makeCheckoutFixture(dir, { dropTargetTag = true } = {}) {
+  const checkout = path.join(dir, 'app'), remote = path.join(dir, 'remote.git');
+  fs.mkdirSync(checkout, { recursive: true });
+  execFileSync('git', ['init', '-q', '-b', 'main', checkout]);
+  git(checkout, 'config', 'user.email', 'fixture@example.com'); git(checkout, 'config', 'user.name', 'fixture');
+  fs.mkdirSync(path.join(checkout, 'desktop/scripts'), { recursive: true });
+  for (const version of ['0.3.1', '0.3.2']) {
+    fs.writeFileSync(path.join(checkout, 'desktop/package.json'), JSON.stringify({ version }));
+    git(checkout, 'add', '.'); git(checkout, 'commit', '-qm', version); git(checkout, 'tag', `v${version}`);
+  }
+  execFileSync('git', ['clone', '-q', '--bare', checkout, remote]);
+  git(checkout, 'reset', '-q', '--hard', 'v0.3.1');
+  if (dropTargetTag) git(checkout, 'tag', '-d', 'v0.3.2');
+  return { checkout, remote, head: git(checkout, 'rev-parse', 'HEAD') };
+}
+
+function runBrokerUpdate(fixture, extraEnv = {}) {
+  const { dir, checkout, remote, wrapper, bin, state, data } = fixture;
+  return spawnSync(powershell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', wrapper], {
+    encoding: 'utf8', timeout: 120000,
+    env: { ...process.env, PATH: `${bin};${gitBin};${process.env.PATH || process.env.Path}`, USERPROFILE: dir, LOCALAPPDATA: dir,
+      FAKE_GIT_EXE: realGit, FAKE_GIT_REMOTE: remote, FAKE_GIT_LOG: path.join(state, 'git.log'),
+      FAKE_NPM_LOG: path.join(state, 'npm.log'), FAKE_TASK_STATE: state, FAKE_CHECKOUT: checkout,
+      HERMES_HOME: fixture.hermesHome, ALANS_WAY_DESKTOP_DIR: checkout, ALANS_WAY_VM_DATA: data, ALANS_WAY_VM_TAG: 'v0.3.2', ALANS_WAY_VM_HEALTH_WAIT: '4',
+      ...extraEnv },
+  });
+}
+
+function brokerUpdateFixture({ corruptRemote = false, dirty = false } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vm-service-ps1-')); dirs.push(dir);
+  const base = makeCheckoutFixture(dir);
+  const broker = makeBrokerFixture(dir, base.checkout);
+  if (dirty) fs.writeFileSync(path.join(base.checkout, 'local.txt'), 'keep this');
+  return { dir, ...base, ...broker, remote: corruptRemote ? path.join(dir, 'missing-remote.git') : base.remote };
+}
+
+const updateJson = (res) => {
+  const lines = res.stdout.trim().split(/\r?\n/).filter((line) => line.startsWith('{'));
+  assert.ok(lines.length, `no JSON result line in:\n${res.stdout}\n${res.stderr}`);
+  return JSON.parse(lines.at(-1));
+};
+const taskLog = (state) => (fs.existsSync(path.join(state, 'task.log')) ? fs.readFileSync(path.join(state, 'task.log'), 'utf8').trim().split(/\r?\n/) : []);
+const packageVersion = (checkout) => JSON.parse(fs.readFileSync(path.join(checkout, 'desktop/package.json'), 'utf8')).version;
+
+test('Windows update success restarts the broker task on the new checkout', e2e, () => {
+  const f = brokerUpdateFixture();
+  const res = runBrokerUpdate(f);
+  const report = updateJson(res);
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.equal(report.ok, true);
+  assert.equal(report.version, '0.3.2');
+  assert.equal(report.restarted, true);
+  assert.equal(packageVersion(f.checkout), '0.3.2');
+  assert.deepEqual(taskLog(f.state), ['stop AlansWay_Browser', 'start AlansWay_Browser']);
+  assert.ok(fs.existsSync(path.join(f.state, 'running')));
+});
+
+test('Windows update download failure leaves the previous checkout and running broker alone', e2e, () => {
+  const f = brokerUpdateFixture({ corruptRemote: true });
+  const res = runBrokerUpdate(f);
+  const report = updateJson(res);
+  assert.equal(res.status, 1, res.stdout + res.stderr);
+  assert.equal(report.ok, false);
+  assert.match(report.error, /tag v0\.3\.2 is not in the checkout|could not be fetched/);
+  assert.equal(git(f.checkout, 'rev-parse', 'HEAD'), f.head);
+  assert.equal(packageVersion(f.checkout), '0.3.1');
+  assert.deepEqual(taskLog(f.state), []);
+  assert.ok(fs.existsSync(path.join(f.state, 'running')));
+});
+
+test('Windows update verification failure leaves the previous checkout and running broker alone', e2e, () => {
+  const f = brokerUpdateFixture({ dirty: true });
+  const res = runBrokerUpdate(f);
+  const report = updateJson(res);
+  assert.equal(res.status, 1, res.stdout + res.stderr);
+  assert.equal(report.ok, false);
+  assert.match(report.error, /checkout blocked by .*local change/);
+  assert.equal(git(f.checkout, 'rev-parse', 'HEAD'), f.head);
+  assert.equal(packageVersion(f.checkout), '0.3.1');
+  assert.deepEqual(taskLog(f.state), []);
+  assert.ok(fs.existsSync(path.join(f.state, 'running')));
+});
+
+test('Windows update rolls back and restarts the broker when the first task start fails', e2e, () => {
+  const f = brokerUpdateFixture();
+  const res = runBrokerUpdate(f, { FAKE_TASK_FAIL_FIRST_START: '1' });
+  const report = updateJson(res);
+  assert.equal(res.status, 1, res.stdout + res.stderr);
+  assert.equal(report.ok, false);
+  assert.match(report.error, /could not be restarted on v0\.3\.2\. Rolled back to v0\.3\.1 and restarted/);
+  assert.equal(git(f.checkout, 'rev-parse', '--abbrev-ref', 'HEAD'), 'main');
+  assert.equal(git(f.checkout, 'rev-parse', 'HEAD'), f.head);
+  assert.equal(packageVersion(f.checkout), '0.3.1');
+  assert.deepEqual(taskLog(f.state), [
+    'stop AlansWay_Browser', 'start AlansWay_Browser',
+    'stop AlansWay_Browser', 'start AlansWay_Browser',
+  ]);
+  assert.ok(fs.existsSync(path.join(f.state, 'running')));
+  assert.equal(fs.readFileSync(path.join(f.state, 'npm.log'), 'utf8').trim().split(/\r?\n/).length, 2);
+});
+
+test('Windows update rolls back and restarts the broker when the new version never verifies', e2e, () => {
+  const f = brokerUpdateFixture();
+  const res = runBrokerUpdate(f, { FAKE_STATUS_VERSION: '0.3.1' });
+  const report = updateJson(res);
+  assert.equal(res.status, 1, res.stdout + res.stderr);
+  assert.equal(report.ok, false);
+  assert.match(report.error, /browser host did not come back on v0\.3\.2\. Rolled back to v0\.3\.1 and restarted/);
+  assert.equal(git(f.checkout, 'rev-parse', '--abbrev-ref', 'HEAD'), 'main');
+  assert.equal(git(f.checkout, 'rev-parse', 'HEAD'), f.head);
+  assert.equal(packageVersion(f.checkout), '0.3.1');
+  assert.deepEqual(taskLog(f.state), [
+    'stop AlansWay_Browser', 'start AlansWay_Browser',
+    'stop AlansWay_Browser', 'start AlansWay_Browser',
+  ]);
+  assert.ok(fs.existsSync(path.join(f.state, 'running')));
+});
