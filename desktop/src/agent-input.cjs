@@ -2,7 +2,7 @@
 // activate a window, use the clipboard for typing, or move the system pointer.
 const { followUpArmExpression, followUpCloseExpression, FOLLOW_UP_KEY, REFS_KEY, PICK, refsSource, CHALLENGE_HIT_SOURCE, challengeExpression, challengeHitExpression } = require('./browser-page.cjs');
 const { looksLikeCommit, isActionUrl, isReadOnlyScript, READ_ONLY_CDP } = require('./commit-patterns.cjs');
-const { cdpMethodError } = require('./core.cjs');
+const { cdpMethodError, TAB_UNRESPONSIVE_MESSAGE } = require('./core.cjs');
 const crypto = require('node:crypto');
 const INPUT_ACTIONS = new Set(['move', 'click', 'double_click', 'right_click', 'drag', 'type', 'press', 'scroll', 'select']);
 const CLICKS = { click: { button: 'left', buttons: 1, count: 1 }, double_click: { button: 'left', buttons: 1, count: 2 }, right_click: { button: 'right', buttons: 2, count: 1 } };
@@ -51,7 +51,7 @@ function withTimeout(promise, ms) {
   let timer;
   return Promise.race([
     promise,
-    new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('The page stopped responding.'), { status: 503 })), ms); }),
+    new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error(TAB_UNRESPONSIVE_MESSAGE), { status: 503 })), ms); }),
   ]).finally(() => clearTimeout(timer));
 }
 // webContents.executeJavaScript queues until the whole page, images and
@@ -707,6 +707,7 @@ function createAgentInput({ command: rawCommand, commandMs = 10000, requireActor
     tab.agentCursor = null;
     const wc = tab.view.webContents;
     if (wc.isDestroyed()) { tab.focusEmulation = false; return; }
+    if (tab.unresponsive) { tab.focusEmulation = false; return; }
     try { frameOf(wc); }
     catch (error) {
       if (error.code !== 'page_unavailable') throw error;
