@@ -268,6 +268,18 @@ if (!process.versions.electron) {
       timings.bigSwitchMs = switches.map(Math.round);
       assert.ok(Math.min(...switches) < 100, `switching to the 1k thread took ${switches}`);
 
+      // A user wheel up first takes the thread out of its pinned-to-bottom intent; after that the
+      // frame loop can move the scroller directly while measuring row rendering.
+      const wheelPoint = await run(`(() => { const s = document.querySelector('#native-pane .nc-scroll'), r = s.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
+      for (let i = 0; i < 8; i++) {
+        const before = await run(`document.querySelector('#native-pane .nc-scroll').scrollTop`);
+        shell.sendInputEvent({ type: 'mouseWheel', x: wheelPoint.x, y: wheelPoint.y, deltaY: 560, wheelTicksY: 1, hasPreciseScrollingDeltas: true, canScroll: true });
+        await until(async () => (await run(`document.querySelector('#native-pane .nc-scroll').scrollTop`)) !== before, 'user wheel scrolled', 2000);
+        const gap = await run(`(() => { const s = document.querySelector('#native-pane .nc-scroll'); return s.scrollHeight - s.scrollTop - s.clientHeight; })()`);
+        if (gap > 100) break;
+      }
+      assert.ok(await run(`(() => { const s = document.querySelector('#native-pane .nc-scroll'); return s.scrollHeight - s.scrollTop - s.clientHeight > 100; })()`), 'user wheel left the bottom threshold');
+
       // Scroll from the newest message to the very first one, loading older pages on the way.
       const scroll = await run(`new Promise(resolve => {
         const scroller = document.querySelector('#native-pane .nc-scroll'), deltas = [];
