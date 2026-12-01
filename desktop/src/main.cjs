@@ -52,6 +52,7 @@ const { createVmUpdater, vmTargets, snoozeUntil, vmRetryState, vmCheckEntry, pru
 const { latestPluginTag, latestHostRelease, stableHostTarget, versionRecord, describeVersions, runSteps, summarizeRun, reportText, reportDeliveryText, deliverPendingUpdateReport, restartWarning, pluginStepResult, runLogText } = require('./update-all.cjs');
 const { describeBuild, readBuildInfo } = require('./build-channel.cjs');
 const { createAgentInput, withTimeout, PREFLIGHT_READY, APPROVED, refuseChallenge, tintScript, botAccent, boundedJs, readJs, frameOf, INPUT_ACTIONS } = require('./agent-input.cjs');
+const { isReadOnlyScript } = require('./commit-patterns.cjs');
 const { createHermesHub } = require('./hermes-hub.cjs');
 const { createActivityTracker } = require('./activity.cjs');
 const { createSitePermissions } = require('./site-permissions.cjs');
@@ -3376,8 +3377,14 @@ async function performStep(tab, body, botId, depth, isAborted) {
     const code = String(body.code || '');
     if (!code || code.length > 16384) throw Object.assign(new Error('eval needs a code string (max 16KB).'), { status: 400 });
     const wc = tab.view.webContents;
-    // Page script can reach a widget anywhere on the page.
-    await refuseChallenge(wc);
+    // A script that can write can reach a widget anywhere on the page, so it
+    // faces the probe no matter how slowly it answers. A provably read-only
+    // one cannot answer a challenge at all: it is still refused when the page
+    // is known to show one, but a probe that cannot answer in time must not
+    // refuse it either — reads never face this guard.
+    if (isReadOnlyScript(code)) {
+      try { await refuseChallenge(wc); } catch (error) { if (error?.code === 'challenge_present') throw error; }
+    } else await refuseChallenge(wc);
     await agentInput.guard(tab, body);
     let evalTimer;
     dryRun(tab);
