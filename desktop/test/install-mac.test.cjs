@@ -23,7 +23,7 @@ const script = (file, body) => fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, { 
 
 // failPlaceNew makes the rename that puts the new app in place fail, as a full disk
 // or a permission change would; incompleteBuild builds an app with no executable.
-function run({ failPlaceNew = false, incompleteBuild = false, staleOld = false, existing = true,
+function run({ failPlaceNew = false, incompleteBuild = false, staleOld = false, staleNew = false, failCopy = false, existing = true,
   buildFromSource = false, arch = 'arm64', badChecksum = false, failCodesign = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'install-mac-')); dirs.push(dir);
   const bin = path.join(dir, 'bin'), home = path.join(dir, 'home'), src = path.join(dir, 'src');
@@ -33,6 +33,7 @@ function run({ failPlaceNew = false, incompleteBuild = false, staleOld = false, 
   fs.writeFileSync(path.join(home, 'Library/Application Support/Hermes Workspace/connection.json'), '{"url":"http://fixture.local","token":"fixture"}');
   if (existing) writeApp(dest, 'old');
   if (staleOld) { fs.renameSync(dest, `${dest}.old`); }
+  if (staleNew) { writeApp(`${dest}.new`, 'interrupted'); }
 
   const releaseApp = path.join(fixture, 'release-app');
   writeApp(releaseApp, 'release');
@@ -86,7 +87,10 @@ exit 1`);
   script(path.join(bin, 'codesign'), '[ -z "$FAIL_CODESIGN" ]');
   script(path.join(bin, 'xcrun'), '[ "$1" = stapler ] && [ "$2" = validate ]');
   script(path.join(bin, 'spctl'), 'exit 1');
-  script(path.join(bin, 'ditto'), (incompleteBuild ? 'cp -R "$1" "$2"; rm -f "$2/Contents/MacOS/alans-way-localapp"' : 'cp -R "$1" "$2"'));
+  script(path.join(bin, 'ditto'), `
+[ -z "$FAIL_COPY" ] || { mkdir -p "$2/Contents"; echo partial > "$2/partial"; exit 1; }
+cp -R "$1" "$2"
+${incompleteBuild ? 'rm -f "$2/Contents/MacOS/alans-way-localapp"' : ''}`);
   script(path.join(bin, 'npm'), `echo "$@" >> "$NPM_LOG"
 [ "$1" = ci ] && exit 0
 mkdir -p "${built}/Contents/MacOS"; echo source > "${built}/Contents/Info.plist"
@@ -95,7 +99,7 @@ printf '#!/bin/sh\\n' > "${built}/Contents/MacOS/alans-way-localapp"; chmod +x "
 exec /bin/mv "$@"`);
   const env = {
     PATH: `${bin}:/usr/bin:/bin`, HOME: home, ALANS_WAY_DIR: src, ALANS_WAY_APP_DEST: dest,
-    FAIL_PLACE_NEW: failPlaceNew ? '1' : '', FAIL_CODESIGN: failCodesign ? '1' : '',
+    FAIL_PLACE_NEW: failPlaceNew ? '1' : '', FAIL_CODESIGN: failCodesign ? '1' : '', FAIL_COPY: failCopy ? '1' : '',
     FAKE_ARCH: arch, FIXTURE_DIR: fixture, CURL_LOG: logs.curl, NPM_LOG: logs.npm,
   };
   if (buildFromSource) env.ALANS_WAY_BUILD_FROM_SOURCE = '1';
@@ -158,6 +162,14 @@ test('install-mac puts the old app back when the new one cannot be put in place'
   assert.ok(!fs.existsSync(`${dest}.old`));
 });
 
+test('install-mac leaves the old app alone when the copy itself fails', posix, () => {
+  const { result, dest, read } = run({ failCopy: true });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /could not copy the new app/);
+  assert.equal(read(dest), 'old');
+  assert.ok(!fs.existsSync(`${dest}.old`) && !fs.existsSync(`${dest}.new`));
+});
+
 test('install-mac leaves the old app alone when the copy is incomplete', posix, () => {
   const { result, dest, read } = run({ buildFromSource: true, incompleteBuild: true });
   assert.notEqual(result.status, 0);
@@ -167,9 +179,10 @@ test('install-mac leaves the old app alone when the copy is incomplete', posix, 
 });
 
 test('install-mac restores the app a killed earlier run left only at .old', posix, () => {
-  const { result, dest, read } = run({ staleOld: true, buildFromSource: true, incompleteBuild: true });
+  const { result, dest, read } = run({ staleOld: true, staleNew: true, buildFromSource: true, incompleteBuild: true });
   assert.notEqual(result.status, 0);
   assert.equal(read(dest), 'old');
+  assert.ok(!fs.existsSync(`${dest}.old`) && !fs.existsSync(`${dest}.new`));
 });
 
 test('install-mac installs when nothing is installed yet', posix, () => {

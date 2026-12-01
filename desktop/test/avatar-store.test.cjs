@@ -1,11 +1,13 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
 const { createAvatarStore, normalizeEyes } = require('../src/avatar-store.cjs');
 
-function setup(prefs = {}) {
+function setup(prefs = {}, options = {}) {
   prefs = { bots: [{ id: '123' }], avatarLibrary: [], avatarPreferences: {}, ...prefs };
-  const store = createAvatarStore({ root: path.join(__dirname, '../src'), getPreferences: () => prefs });
+  const store = createAvatarStore({ root: path.join(__dirname, '../src'), getPreferences: () => prefs, ...options });
   return { store, prefs };
 }
 test('avatar selection requires a known bot and a gallery item, and keeps Telegram discovery separate', () => {
@@ -51,6 +53,38 @@ test('published state carries avatar URLs instead of image bytes and the protoco
   assert.equal(store.imageFor('hw-avatar://bot/456'), null);
   assert.equal(store.imageFor('hw-avatar://other/123'), null);
 });
+test('legacy avatar bytes migrate into verified content-addressed files, and new bot bytes do too', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'avatar-files-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const png = 'data:image/png;base64,iVBORw0KGgo=';
+  const jpeg = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
+  const { store, prefs } = setup({ bots: [{ id: '123', avatar: png }], avatarLibrary: [{ id: 'custom-test', name: 'Test', dataUrl: png }] }, { fileRoot: root });
+  assert.equal(store.migrate(), true);
+  const reference = prefs.bots[0].avatar;
+  assert.match(reference, /^avatar-file:[0-9a-f]{64}\.png$/);
+  assert.equal(prefs.avatarLibrary[0].dataUrl, reference, 'identical bytes share one file');
+  assert.equal(JSON.stringify(prefs).includes('base64'), false);
+  const bytes = Buffer.from('iVBORw0KGgo=', 'base64');
+  assert.deepEqual(fs.readFileSync(path.join(root, 'avatars', reference.slice('avatar-file:'.length))), bytes);
+  assert.deepEqual(store.imageFor('hw-avatar://bot/123').data, bytes);
+  assert.equal(store.imageFor('hw-avatar://library/custom-test').mime, 'image/png');
+  const prepared = store.prepareBot({ id: '456', avatar: jpeg });
+  assert.match(prepared.avatar, /^avatar-file:[0-9a-f]{64}\.jpg$/);
+  assert.equal(fs.existsSync(path.join(root, 'avatars', prepared.avatar.slice('avatar-file:'.length))), true);
+  assert.equal(store.migrate(), false, 'migration is idempotent');
+});
+
+test('an avatar file write failure leaves legacy inline bytes untouched', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'avatar-files-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const blocker = path.join(root, 'blocker');
+  fs.writeFileSync(blocker, 'not a directory');
+  const png = 'data:image/png;base64,iVBORw0KGgo=';
+  const { store, prefs } = setup({ bots: [{ id: '123', avatar: png }] }, { fileRoot: blocker });
+  assert.equal(store.migrate(), false);
+  assert.equal(prefs.bots[0].avatar, png);
+});
+
 test('a bot picture that changes gets a new URL so the renderer reloads it', () => {
   const a = 'data:image/png;base64,AAAA', b = 'data:image/png;base64,BBBB';
   const { store, prefs } = setup({ bots: [{ id: '123', avatar: a }] });

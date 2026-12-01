@@ -7,13 +7,13 @@ const path = require('node:path');
 const { app, BrowserWindow } = require('electron');
 const { prepareFixture, quitFixture } = require('./electron-fixture.cjs');
 const { createMock } = require('./native-chat-mock.cjs');
+const { row, replaceRows, addTelegramCandidate } = require('./unified-fixture.cjs');
 
 const profile = process.env.HERMES_TEST_PROFILE;
 assert.ok(profile, 'run with node test/run-electron.cjs test/unified-thread-electron.cjs');
 process.env.HERMES_WORKSPACE_ALLOW_LOOPBACK = '1';
 prepareFixture(profile);
 const KEY = 'mock-key-0000000000000001';
-const row = (sessionId, id, role, content, timestamp) => ({ id, session_id: sessionId, role, content, timestamp, tool_calls: null, tool_name: null, finish_reason: role === 'assistant' ? 'stop' : null, display_kind: null });
 fs.writeFileSync(path.join(profile, 'preferences.json'), JSON.stringify({
   onboarded: true, preview: false,
   bots: [{ id: '1001', isBot: true, name: 'Fixture Bot', username: 'fixture_bot' }],
@@ -34,17 +34,14 @@ const until = async (read, why, ms = 20000) => {
   const telegram = mock.sessions.get('telegram_e3455601');
   const botChat = mock.sessions.get('local-0b07c4a7');
   assert.ok(telegram && botChat, 'mock has one Telegram candidate and Bot Chat');
-  const otherTelegram = {
-    ...telegram.meta,
-    id: 'telegram_other002', title: 'tg other', message_count: 1,
-    started_at: telegram.meta.started_at - 40, last_active: telegram.meta.last_active - 40, preview: 'other telegram choice',
-  };
-  mock.sessions.set(otherTelegram.id, { meta: otherTelegram, rows: [row(otherTelegram.id, 21, 'user', 'other telegram choice', 1500)] });
-  telegram.rows.splice(0, telegram.rows.length,
+  const otherTelegram = addTelegramCandidate(mock).meta;
+  replaceRows(telegram, [
     row(telegram.meta.id, 11, 'user', 'telegram fixture first', 1000),
-    row(telegram.meta.id, 13, 'assistant', 'telegram fixture last', 3000));
-  botChat.rows.splice(0, botChat.rows.length,
-    row(botChat.meta.id, 12, 'assistant', 'hermes fixture middle', 2000));
+    row(telegram.meta.id, 13, 'assistant', 'telegram fixture last', 3000),
+  ]);
+  replaceRows(botChat, [
+    row(botChat.meta.id, 12, 'assistant', 'hermes fixture middle', 2000),
+  ]);
   require('../src/main.cjs');
 
   try {
@@ -57,6 +54,7 @@ const until = async (read, why, ms = 20000) => {
     const visible = (selector) => run(`(() => { const node = document.querySelector(${JSON.stringify(selector)}); return !!node && !node.classList.contains('hidden') && !!node.offsetParent; })()`);
     const unified = () => run('unifiedChat.getState()');
     const workspace = () => run('workspace.getState()');
+    const native = () => run('nativeChat.getState()');
     const rows = () => run(`[...document.querySelectorAll('#unified-pane .nc-list > .nc-row')].map(row => ({ lane: row.dataset.lane, text: row.innerText.replace(/\\s*Copy$/, '').trim(), tag: row.querySelector('.uc-lane-tag')?.textContent || '' }))`);
 
     await until(async () => (await workspace()).chatTarget === 'telegram', 'initial Telegram target');
@@ -134,6 +132,26 @@ const until = async (read, why, ms = 20000) => {
     await until(async () => (await rows()).some((item) => item.lane === 'hermes-desktop' && item.text.includes(text) && !/Queued|Sending/.test(item.text)), 'sent Hermes row');
     assert.equal(mock.requests.some((request) => request.path === `/api/sessions/${telegram.meta.id}/chat/stream`), false, 'nothing is sent through the Telegram lane');
 
+    const streamCount = () => mock.requests.filter((request) => request.method === 'POST' && request.path === `/api/sessions/${botChat.meta.id}/chat/stream`).length;
+    const beforeBusy = streamCount();
+    mock.streamDelayMs = 1500;
+    const busyText = 'unified fixture busy reply';
+    await run(`(() => { const box = document.querySelector('#unified-pane textarea'); box.value = ${JSON.stringify(busyText)}; box.dispatchEvent(new Event('input')); box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
+    await until(async () => !!(await unified())?.streaming, 'busy reply running');
+    await until(() => visible('#unified-pane .nc-stop'), 'unified Stop while running');
+    assert.equal(await visible('#unified-pane .nc-send'), false, 'Send is replaced while the reply runs');
+    assert.equal((await unified()).lanes['hermes-desktop'].sendable, false, 'the running lane is not sendable');
+
+    const whileBusy = 'typed while the reply runs';
+    await run(`(() => { const box = document.querySelector('#unified-pane textarea'); box.value = ${JSON.stringify(whileBusy)}; box.dispatchEvent(new Event('input')); box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.equal(await run(`document.querySelector('#unified-pane textarea').value`), whileBusy, 'the busy composer keeps what was typed');
+    assert.equal(streamCount(), beforeBusy + 1, 'no second send reaches Hermes while the reply runs');
+    await run(`document.querySelector('#unified-pane .nc-stop').click()`);
+    await until(async () => !(await unified())?.streaming, 'busy reply stopped');
+    mock.streamDelayMs = 0;
+    assert.equal(await run(`document.querySelector('#unified-pane textarea').value`), whileBusy, 'the draft survives stopping the reply');
+
     mock.sessions.delete(telegram.meta.id);
     mock.sessions.delete(otherTelegram.id);
     await run(`unifiedChat.command('telegramBinding', { sessionId: '' })`);
@@ -145,7 +163,18 @@ const until = async (read, why, ms = 20000) => {
     await until(async () => (await workspace()).chatTarget === 'telegram', 'preference back off');
     assert.equal(await visible('#telegram-slot'), true, 'turning the preference back off restores the Telegram pane');
     assert.equal(await visible('#unified-pane'), false);
-    console.log('PASS: unified thread settings switch, Telegram picker, lane merge, and Bot Chat sending.');
+
+    await run(`workspace.command('show-native')`);
+    await until(async () => (await workspace()).chatTarget === 'native', 'native target');
+    await run(`nativeChat.command('open', { sessionId: 'api_1794430923_0a88b908' })`);
+    await until(async () => (await native()).activeId === 'api_1794430923_0a88b908', 'another native conversation active');
+    await run(`workspace.command('settings', { unifiedThread: true })`);
+    await until(async () => (await workspace()).chatTarget === 'unified', 'unified target again');
+    await until(async () => (await unified())?.lanes?.['hermes-desktop']?.health === 'live', 'unified Hermes lane live again');
+    await until(async () => (await native()).activeId === botChat.meta.id, 'unified reopens Bot Chat');
+    await until(async () => (await rows()).some((item) => item.lane === 'hermes-desktop' && item.text.includes('hermes fixture middle')), 'the shared Hermes row is visible again');
+
+    console.log('PASS: unified thread settings switch, Telegram picker, lane merge, Bot Chat sending, busy composer safety, and Bot Chat reopening.');
     mock.close();
     quitFixture();
   } catch (error) {
