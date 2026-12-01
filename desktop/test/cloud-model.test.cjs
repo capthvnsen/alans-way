@@ -147,6 +147,7 @@ test('model sign-in is bounded, and cancel or replacement kills and invalidates 
     cloudModel: require('../src/cloud-model.cjs'),
     TAILNET_SSH_OPTIONS: [], posixCommand: (command) => command,
     setTimeout: setTimer, clearTimeout: (timer) => { if (timer) timer.cleared = true; },
+    trackChild: child => child,
     spawn: () => {
       const child = new EventEmitter();
       child.stdout = new PassThrough(); child.stderr = new PassThrough();
