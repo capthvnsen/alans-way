@@ -1,7 +1,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createPointerFeed } = require('../src/shell-support.cjs');
+const { createPointerFeed, createFeaturePoller } = require('../src/shell-support.cjs');
 const { createActivityTracker, ACTIVITY_SOURCE } = require('../src/activity.cjs');
 
 test('pointer feed sends only on movement, slows when still, and stops while hidden', async () => {
@@ -114,4 +114,75 @@ test('activity loop backs off when visible and quiet, but never while activity o
 
   assert.equal(backoff.delay({ visible: false, active: false, hasAgentTab: false, working: false }), 200, 'hidden quiet polling keeps the slower hidden cadence');
   assert.equal(backoff.delay({ visible: false, active: false, hasAgentTab: true, working: false }), 10, 'an agent tab still keeps hidden polling sharp');
+});
+
+function fakeTimerHost() {
+  const jobs = new Map();
+  return {
+    jobs,
+    timers: {
+      setTimeout(callback, ms) {
+        const token = { unref() { return this; } };
+        jobs.set(token, { callback, ms });
+        return token;
+      },
+      clearTimeout(token) { jobs.delete(token); },
+    },
+    fire() {
+      const [token, job] = jobs.entries().next().value || [];
+      if (!job) return false;
+      jobs.delete(token);
+      job.callback();
+      return true;
+    },
+  };
+}
+async function flushMicrotasks() { for (let n = 0; n < 6; n++) await Promise.resolve(); }
+
+test('feature poller does not tick while unconfigured and restarts when configured', async () => {
+  let configured = false, runs = 0;
+  const host = fakeTimerHost();
+  const poller = createFeaturePoller({ configured: () => configured, run: async () => { runs++; }, delay: 1000, timers: host.timers });
+  poller.sync();
+  assert.equal(poller.running, false);
+  assert.equal(host.jobs.size, 0);
+
+  configured = true;
+  poller.sync();
+  poller.sync();
+  await flushMicrotasks();
+  assert.equal(runs, 1, 'configuration starts one immediate poll');
+  assert.equal(poller.running, true);
+  assert.equal(host.jobs.size, 1);
+
+  configured = false;
+  poller.sync();
+  assert.equal(poller.running, false);
+  assert.equal(host.jobs.size, 0, 'the pending tick is cancelled');
+  assert.equal(host.fire(), false);
+  await flushMicrotasks();
+  assert.equal(runs, 1, 'no work runs while unconfigured');
+
+  configured = true;
+  poller.sync();
+  await flushMicrotasks();
+  assert.equal(runs, 2, 'configuration restarts polling');
+  assert.equal(host.jobs.size, 1);
+  poller.stop();
+});
+
+test('delayed feature poller waits for its interval and stops cleanly', async () => {
+  let configured = true, runs = 0;
+  const host = fakeTimerHost();
+  const poller = createFeaturePoller({ configured: () => configured, run: async () => { runs++; }, delay: 10000, immediate: false, timers: host.timers });
+  poller.sync();
+  assert.equal(runs, 0);
+  assert.equal(host.jobs.size, 1);
+  assert.equal(host.fire(), true);
+  await flushMicrotasks();
+  assert.equal(runs, 1);
+  assert.equal(host.jobs.size, 1, 'the interval is rescheduled');
+  configured = false;
+  poller.sync();
+  assert.equal(host.jobs.size, 0);
 });
