@@ -1783,7 +1783,8 @@ function startUpdates() {
     send: (report, target) => vmUpdater.hermesUpdateVm(target, { report }),
     log: text => mainLog().write('update report', text),
   }).catch(error => logError('update report', error));
-  if (prefs.updateSnoozedUntil) { prefs.updateSnoozedUntil = 0; savePreferencesSoon(); }
+  const snoozeNow = Date.now(), snoozeValid = Number.isFinite(prefs.updateSnoozedUntil) && prefs.updateSnoozedUntil > snoozeNow && prefs.updateSnoozedUntil <= snoozeNow + 48 * 60 * 60 * 1000;
+  if (!snoozeValid && prefs.updateSnoozedUntil !== undefined && prefs.updateSnoozedUntil !== null && prefs.updateSnoozedUntil !== 0) { prefs.updateSnoozedUntil = 0; savePreferencesSoon(); }
   checkVersionsWhenIdle(); setInterval(checkVersionsWhenIdle, VERSIONS_EVERY_MS);
   if (!app.isPackaged) return;
   // Only a Developer ID signed Mac app can use electron-updater (Squirrel
