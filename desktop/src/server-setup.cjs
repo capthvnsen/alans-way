@@ -1,6 +1,7 @@
 const { SSH_OPTIONS: TAILNET_SSH_OPTIONS, sshTailscaleNameError } = require('./tailnet.cjs');
 'use strict';
 const { spawn } = require('node:child_process');
+const { trackChild } = require('./child-process-registry.cjs');
 const { isSshTarget } = require('./core.cjs');
 const { shellQuote } = require('./cloud-migrate.cjs');
 const { posixCommand } = require('./remote-shell.cjs');
@@ -60,7 +61,7 @@ exec sh ./setup.sh ${args.map(shellQuote).join(' ')}
 }
 function runSsh(bin, args, { input, timeoutMs }) {
   return new Promise((resolve) => {
-    const child = spawn(bin, args, { timeout: timeoutMs, windowsHide: true });
+    const child = trackChild(spawn(bin, args, { timeout: timeoutMs, windowsHide: true }));
     let out = '', err = '';
     child.stdout.on('data', (chunk) => { out = (out + chunk).slice(-200000); });
     child.stderr.on('data', (chunk) => { err = (err + chunk).slice(-20000); });

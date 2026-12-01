@@ -285,6 +285,7 @@ test('the production quit wiring keeps teardown after window close and overrides
     app, process: { platform: 'darwin', on: (name, fn) => { if (name === 'SIGTERM') signalHandler = fn; } }, QUIT_SAVE_MS: 8000, QUIT_CLOSE_MS: 8000,
     savePreferences: () => events.push('preferences'), saveBrowserSession: () => { events.push('session'); return saving; },
     logError: (label, error) => events.push(`${label}:${error.message}`), isQuitting: false,
+    killTrackedChildren: () => events.push('children'),
     sshForward: { stop: () => events.push('tunnel') }, hostComputer: { close: () => events.push('host') }, prefsSaver: { flush: () => events.push('prefs-flush') },
     modelAuthChild: null, nativeChat: null, tray: null, apiServer: null, clearInterval() {}, clearTimeout() {},
     pointerFeed: null, onlineTimer: 0, activityTimer: 0, idleTimer: 0, captchaTimer: 0, vpsTimer: 0, vpsMirrorTimer: 0, vpsMirrorDebounce: 0,
@@ -313,7 +314,7 @@ test('the production quit wiring keeps teardown after window close and overrides
   listeners['window-all-closed']();
   assert.deepEqual(events, ['prevent', 'preferences', 'session', 'window-close', 'quit']);
   listeners['will-quit']();
-  assert.deepEqual(events, ['prevent', 'preferences', 'session', 'window-close', 'quit', 'tunnel', 'host', 'prefs-flush']);
+  assert.deepEqual(events, ['prevent', 'preferences', 'session', 'window-close', 'quit', 'children', 'tunnel', 'host', 'prefs-flush']);
   assert.equal(context.isQuitting, true);
 });
 

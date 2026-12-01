@@ -167,7 +167,7 @@ test('the OAuth SSH spawn also discovers a user-installed Hermes', async (t) => 
   let command;
   const run = vm.runInNewContext(`(async () => { switch ('cloud-model-subscribe') { ${source.slice(start, end)} } })`, {
     prefs: { vpsBrowser: { sshHost: fixtureTailnet } },
-    modelAuthChild: null, cloudModel, posixCommand, isSshTarget: require('../src/core.cjs').isSshTarget, TAILNET_SSH_OPTIONS: require('../src/tailnet.cjs').SSH_OPTIONS,
+    modelAuthChild: null, cloudModel, posixCommand, trackChild: child => child, isSshTarget: require('../src/core.cjs').isSshTarget, TAILNET_SSH_OPTIONS: require('../src/tailnet.cjs').SSH_OPTIONS,
     spawn: (bin, args) => {
       assert.equal(bin, 'ssh');
       assert.equal(args.at(-2), fixtureTailnet);
@@ -188,7 +188,7 @@ test('the nested agent path probe disables SSH aliases and quotes bracketed IPv6
   const probe=vm.runInNewContext(section+';testAgentPath',{
     checkBrokerSetup: () => ({ ok: true }), brokerTarget: cfg => cfg.brokerSshHost || cfg.sshHost,
     prefs:{vpsBrowser:{sshHost:'agent@'+fixtureTailnet},macSshHost:'user@[fd7a:115c:a1e0::1]'},seedMacSshHost(){},HOST_LABEL:'mac',
-    isSshTarget:require('../src/core.cjs').isSshTarget,TAILNET_SSH_OPTIONS:require('../src/tailnet.cjs').SSH_OPTIONS,cloudMigrate:require('../src/cloud-migrate.cjs'),
+    isSshTarget:require('../src/core.cjs').isSshTarget,trackChild:child=>child,TAILNET_SSH_OPTIONS:require('../src/tailnet.cjs').SSH_OPTIONS,cloudMigrate:require('../src/cloud-migrate.cjs'),
     spawn:(_file,args)=>{sent=args;const child=new EventEmitter();child.stdout=new EventEmitter();child.stderr=new EventEmitter();queueMicrotask(()=>child.emit('close',1));return child;},
   });
   await probe();const nested=sent.at(-1);

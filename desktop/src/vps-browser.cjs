@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { isSshTarget } = require('./core.cjs');
 const { posixCommand } = require('./remote-shell.cjs');
+const { trackChild } = require('./child-process-registry.cjs');
 // A double-quoted path parses the same in sh, cmd.exe and PowerShell (the
 // shells a VM's sshd may start), so the allowlist is what keeps it inert: it has
 // no quote, $, backtick, %, ; or & to act on, and cannot end in a backslash
@@ -80,7 +81,7 @@ const { isTailnetHost, SSH_OPTIONS, sshTailscaleNameError } = require('./tailnet
 const sshResolvedHostname = (configText) => (/^hostname\s+(\S+)\s*$/m.exec(String(configText || '')) || [])[1] || '';
 // Resolves the hostname ssh will actually dial for sshHost; '' when ssh -G fails.
 function resolveSshHostname(sshHost, run = (args) => new Promise((resolve) => {
-  execFile('ssh', args, { timeout: 3000, windowsHide: true }, (error, stdout) => resolve(error ? '' : stdout));
+  trackChild(execFile('ssh', args, { timeout: 3000, windowsHide: true }, (error, stdout) => resolve(error ? '' : stdout)));
 })) {
   if (!isSshTarget(sshHost)) return Promise.resolve('');
   return run([...SSH_OPTIONS, '-G', sshHost]).then(sshResolvedHostname);
@@ -164,7 +165,7 @@ function createVpsBrowser({ getConfig }) {
     if (pathProblem) throw new Error(pathProblem);
     const cmd = remoteCommand(cfg);
     return new Promise((resolve, reject) => {
-      const child = spawn('ssh', sshArgs(host, cmd), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+      const child = trackChild(spawn('ssh', sshArgs(host, cmd), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }));
       let output = '',
         stderr = '',
         size = 0,
