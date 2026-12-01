@@ -11,6 +11,7 @@ const { spawn } = require('node:child_process');
 const { CDP, AGENT_BROWSER_FLAGS, screenshotClip } = require('../src/cdp.cjs');
 const { normalizeUrl, agentPageUrl, redactTabForBot, cdpMethodError, normalizeHost, requireActor, requireAgentRead, requireAgentClaim, reviewedHandoff, isAuthorized, hostShouldReload, errorMessage, TAB_UNRESPONSIVE_MESSAGE, requireResponsiveTab, evaluateForTab, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, cdpChallengeSafe, viewerUrl } = require('../src/core.cjs');
 const agentInputModule = require('../src/agent-input.cjs');
+const { isReadOnlyScript } = require('../src/commit-patterns.cjs');
 const batchFlow = require('../src/batch-flow.cjs');
 const { createAgentInput, APPROVED, refuseChallenge, tintScript, botAccent } = agentInputModule;
 // Nobody watches the VM pointer live, so agent-input skips its glide pacing (isVisible) when it supports that.
@@ -581,8 +582,14 @@ async function serve() {
     if (body.action === 'eval') {
       const code = String(body.code || '');
       if (!code || code.length > 16384) throw fail('eval needs a code string (max 16KB).');
-      // Page script can reach a widget anywhere on the page.
-      await refuseChallenge(wc);
+      // A script that can write can reach a widget anywhere on the page, so it
+      // faces the probe no matter how slowly it answers. A provably read-only
+      // one cannot answer a challenge at all: it is still refused when the page
+      // is known to show one, but a probe that cannot answer in time must not
+      // refuse it either — reads never face this guard.
+      if (isReadOnlyScript(code)) {
+        try { await refuseChallenge(wc); } catch (error) { if (error?.code === 'challenge_present') throw error; }
+      } else await refuseChallenge(wc);
       await input.guard(tab, body);
       let value = await Promise.race([
         wc.executeJavaScript(code),
