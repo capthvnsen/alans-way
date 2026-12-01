@@ -1,8 +1,8 @@
 // All input stays inside this tab's Chromium target. Never focus a native view,
 // activate a window, use the clipboard for typing, or move the system pointer.
 const { followUpArmExpression, followUpCloseExpression, FOLLOW_UP_KEY, REFS_KEY, PICK, refsSource, CHALLENGE_HIT_SOURCE, challengeExpression, challengeHitExpression } = require('./browser-page.cjs');
-const { looksLikeCommit, isActionUrl, isReadOnlyScript, READ_ONLY_CDP } = require('./commit-patterns.cjs');
-const { cdpMethodError } = require('./core.cjs');
+const { looksLikeCommit, isActionUrl, isReadOnlyScript, READ_ONLY_CDP, DEFERRED } = require('./commit-patterns.cjs');
+const { cdpMethodError, TAB_UNRESPONSIVE_MESSAGE } = require('./core.cjs');
 const crypto = require('node:crypto');
 const INPUT_ACTIONS = new Set(['move', 'click', 'double_click', 'right_click', 'drag', 'type', 'press', 'scroll', 'select']);
 const CLICKS = { click: { button: 'left', buttons: 1, count: 1 }, double_click: { button: 'left', buttons: 1, count: 2 }, right_click: { button: 'right', buttons: 2, count: 1 } };
@@ -38,20 +38,13 @@ function approvalActionKey(body) {
 }
 const commitRequired = (why) => fail(`commit_required: ${why}. It did not run. Repeat the call with commit: {kind, summary, amount?, currency?, counterparty?} so the user can approve it.`, 403);
 const LOOKS = 'looks like it buys, books, sends, posts, submits or deletes';
-// Page script that sets up later work (a timer, an observer, an event
-// handler) or sends something itself (a request, a form submit) could commit
-// after this check, once the page shows "Place order"; it needs approval on
-// any page. A source-text check, so it stops the plain forms, not a script
-// built to hide them (see the PR's residual risk).
-const DEFERRED = /\b(?:setTimeout|setInterval|requestAnimationFrame|requestIdleCallback|queueMicrotask|MutationObserver|IntersectionObserver|ResizeObserver|PerformanceObserver|addEventListener|requestSubmit|fetch|XMLHttpRequest|sendBeacon|WebSocket|EventSource|Worker|SharedWorker)\b|\b(?:eval|Function|import)\s*\(|\.submit\s*\(|\bon(?:click|dblclick|mouse\w*|pointer\w*|key\w*|touch\w*|load|error|focus\w*|blur|change|input|submit|scroll|animation\w*|transition\w*|message|hashchange|popstate)\s*=(?!=)|"on[a-z]+"/;
-
 // A wedged renderer leaves executeJavaScript pending forever and would
 // wedge tab.queue behind it. Bound every probe like snapshot's 10s race.
 function withTimeout(promise, ms) {
   let timer;
   return Promise.race([
     promise,
-    new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('The page stopped responding.'), { status: 503 })), ms); }),
+    new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error(TAB_UNRESPONSIVE_MESSAGE), { status: 503 })), ms); }),
   ]).finally(() => clearTimeout(timer));
 }
 // webContents.executeJavaScript queues until the whole page, images and
@@ -707,6 +700,7 @@ function createAgentInput({ command: rawCommand, commandMs = 10000, requireActor
     tab.agentCursor = null;
     const wc = tab.view.webContents;
     if (wc.isDestroyed()) { tab.focusEmulation = false; return; }
+    if (tab.unresponsive) { tab.focusEmulation = false; return; }
     try { frameOf(wc); }
     catch (error) {
       if (error.code !== 'page_unavailable') throw error;

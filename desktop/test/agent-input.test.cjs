@@ -264,6 +264,16 @@ test('an overlay or probe that never answers cannot hang an action', async () =>
   await f.perform({ action: 'move', x: 5, y: 6 });
 });
 
+test('clearing an unresponsive tab skips cleanup that would wait on the wedged renderer', async () => {
+  const f = fixture({ commandMs: 20 });
+  f.tab.unresponsive = true;
+  f.tab.focusEmulation = true;
+  await f.agent.clear(f.tab);
+  assert.equal(f.tab.focusEmulation, false);
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.scripts.filter(code => code.includes('cursor')).length, 0);
+});
+
 test('stale epoch, ownership and malformed targets fail before input or focus emulation', async () => {
   for (const body of [{ epoch: 2, action: 'click', ref: 'e1' }, { action: 'type', ref: 'e99', text: 'hello' }, { action: 'move', x: NaN, y: 10 }, { action: 'type', ref: 'e1', text: 'x'.repeat(20001) }]) {
     const f = fixture(); await assert.rejects(f.perform(body)); assert.equal(f.calls.length, 0);

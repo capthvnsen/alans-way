@@ -1044,11 +1044,22 @@ function lastReadOf(data) {
 // Every element read records what it saw, per ref, so the next action reply
 // can say what changed instead of resending the list. tab.refs holds every
 // ref issued in the tab; the page's store decides whether one still resolves.
+const REF_CACHE_CAP = 5000, REF_CACHE_LOW_WATERMARK = 4000;
 function noteScan(tab, data, generation) {
   tab.scan = { generation, url: data.url, byRef: new Map(data.elements.map((item) => [item.ref, itemFingerprint(item)])) };
   if (Number.isInteger(data.seq)) tab.refSeed = Math.max(tab.refSeed || 0, data.seq);
-  if (tab.refs.size > 5000) tab.refs.clear();
-  for (const item of [...data.elements, ...(data.overlays || []).map((o) => ({ ref: o.close }))]) if (item.ref) tab.refs.add(item.ref);
+  const current = [];
+  for (const item of [...data.elements, ...(data.overlays || []).map((o) => ({ ref: o.close }))]) if (item.ref) current.push(item.ref);
+  // Reinserting the refs this scan really saw makes them newest; eviction then
+  // costs only older replies, never a control the caller was just handed.
+  for (const ref of current) { tab.refs.delete(ref); tab.refs.add(ref); }
+  if (tab.refs.size > REF_CACHE_CAP) {
+    const keep = new Set(current);
+    for (const ref of tab.refs) {
+      if (tab.refs.size <= REF_CACHE_LOW_WATERMARK) break;
+      if (!keep.has(ref)) tab.refs.delete(ref);
+    }
+  }
 }
 function settleSnapshot(tab, data, generation, since) {
   const hash = snapshotHash(data), previous = tab.snapshotStamp;

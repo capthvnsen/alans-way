@@ -63,7 +63,7 @@ class CDP {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error('Browser command timed out. Inspect state before retrying.'));
+        reject(new Error('Browser command timed out. This tab stopped responding. Close it and open a new tab.'));
       }, 15000);
       this.pending.set(id, { resolve, reject, timer });
       this.socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
