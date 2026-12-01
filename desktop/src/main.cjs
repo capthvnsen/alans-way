@@ -65,7 +65,7 @@ const { createSignInGate } = require('./sign-in-gate.cjs');
 const { restorePlan, loadPending, savedUrl } = require('./lazy-tabs.cjs');
 const { brokerTarget, createVpsBrowser, backoffDelay, toCdpCookie, toElectronCookies, isTailnetHost, resolveSshHostname, createMirrorPusher, prepareMirrorTabs, settleWithin, checkScriptPath } = require('./vps-browser.cjs');
 const { createBrowserSessionStore } = require('./browser-session.cjs');
-const { createDownloadStore } = require('./download-store.cjs');
+const { createDownloadStore, pickDownloadPath } = require('./download-store.cjs');
 const { pdfFile, pdfUrlTitle } = require('./local-pdf.cjs');
 const recorder = require('./recorder.cjs');
 
@@ -1000,23 +1000,31 @@ function configureContents(contents, isTelegram = false) {
   downloadStore.install(session, isTelegram ? 'telegram' : 'browser');
   if (!isTelegram) session.on('will-download', (_event, item, source) => { try { trackAgentDownload(item, source); } catch {} });
 }
+const agentDownloadPaths = new Set();
 // A download an agent tab starts has no human to pick a save location, so it
 // saves straight into Downloads and the next action reply reports the finished
 // file (name, path, state), so the agent never has to guess or re-click.
 function trackAgentDownload(item, source) {
   const tab = [...tabs.values()].find(t => t.view.webContents === source);
   if (!tab || tab.controller !== 'agent') return;
-  const dir = app.getPath('downloads'), name = path.basename(String(item.getFilename() || 'download')) || 'download';
-  const ext = path.extname(name), stem = path.basename(name, ext);
-  let target = path.join(dir, name);
-  for (let n = 1; fs.existsSync(target); n++) target = path.join(dir, `${stem} (${n})${ext}`);
-  item.setSavePath(target);
+  const dir = app.getPath('downloads');
+  const target = pickDownloadPath(dir, item.getFilename(), candidate => agentDownloadPaths.has(candidate) || fs.existsSync(candidate));
+  agentDownloadPaths.add(target);
+  try { item.setSavePath(target); } catch (error) { agentDownloadPaths.delete(target); throw error; }
   const record = { name: path.basename(target), path: target, state: 'progressing' };
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    agentDownloadPaths.delete(target);
+  };
   record.done = new Promise((resolve) => item.once('done', (_event, state) => {
+    release();
     record.state = state;
     record.bytes = item.getReceivedBytes();
     resolve();
   }));
+  item.once('destroyed', release);
   (tab.downloads ||= []).push(record);
 }
 const DOWNLOAD_WAIT_MS = 5000;
