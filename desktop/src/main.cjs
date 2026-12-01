@@ -298,7 +298,8 @@ function savePreferences() { prefsSaver.flush(); }
 function savePreferencesSoon() { prefsSaver.schedule(); }
 // Delivery must not start, or a restart be offered, before its record is durable.
 function saveUpdateReport() {
-  if (!prefsSaver.flush()) throw new Error('The update report could not be saved. Check that app data is writable before restarting.');
+  const result = prefsSaver.flush();
+  if (result !== 'written' && result !== 'unchanged') throw new Error('The update report could not be saved. Check that app data is writable before restarting.');
 }
 // Onboarding and the path check need this computer's SSH address as the agent
 // machine reaches it; derive it from Tailscale while the field was never set
@@ -557,12 +558,13 @@ function persistSettingsPreferences(next) {
     fs.mkdirSync(app.getPath('userData'), { recursive: true });
     writePrivateJson(path.join(app.getPath('userData'), 'preferences.json'), next);
   } catch (error) {
-    throw new Error('App data could not be written. Check that it is writable before trying again.', { cause: error });
+    throw new Error("Could not save settings. Check free disk space and that the app's data folder is writable.", { cause: error });
   }
   prefs = next;
   prefsSaver.seed(prefs);
 }
 function settingsWriteReceipt(entry) {
+  if (entry.record?.status === 'failed') return { settingsWrite: { status: 'failed', detail: entry.record.detail || '' }, state: getState() };
   let saved;
   try { saved = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'preferences.json'), 'utf8')); }
   catch { return { settingsWrite: { status: 'unknown', detail: 'Saved settings could not be read. Check again.' }, state: getState() }; }
@@ -1787,7 +1789,8 @@ function startUpdates() {
     send: (report, target) => vmUpdater.hermesUpdateVm(target, { report }),
     log: text => mainLog().write('update report', text),
   }).catch(error => logError('update report', error));
-  if (prefs.updateSnoozedUntil) { prefs.updateSnoozedUntil = 0; savePreferencesSoon(); }
+  const snoozeNow = Date.now(), snoozeValid = Number.isFinite(prefs.updateSnoozedUntil) && prefs.updateSnoozedUntil > snoozeNow && prefs.updateSnoozedUntil <= snoozeNow + 48 * 60 * 60 * 1000;
+  if (!snoozeValid && prefs.updateSnoozedUntil !== undefined && prefs.updateSnoozedUntil !== null && prefs.updateSnoozedUntil !== 0) { prefs.updateSnoozedUntil = 0; savePreferencesSoon(); }
   checkVersionsWhenIdle(); setInterval(checkVersionsWhenIdle, VERSIONS_EVERY_MS);
   if (!app.isPackaged) return;
   // Only a Developer ID signed Mac app can use electron-updater (Squirrel
@@ -2065,10 +2068,20 @@ async function runSetupCheck() {
 }
 // Every server-address save drops evidence from the previous machine.
 function setServerConfig(config, target = prefs) {
-  const changed = config.sshHost !== target.vpsBrowser?.sshHost;
-  target.vpsBrowser = { ...config, brokerSshHost: Object.hasOwn(config, 'brokerSshHost') ? config.brokerSshHost : changed ? '' : target.vpsBrowser?.brokerSshHost || '' };
+  // The user part stays case-sensitive; DNS hostnames and IPv6 brackets do not.
+  const identity = (value) => {
+    const text = String(value || '').trim();
+    const at = text.lastIndexOf('@');
+    const user = at === -1 ? '' : text.slice(0, at + 1);
+    const host = (at === -1 ? text : text.slice(at + 1)).toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+    return `${user}${host}`;
+  };
+  const sshHost = String(config.sshHost || '').trim();
+  const changed = identity(sshHost) !== identity(target.vpsBrowser?.sshHost);
+  target.vpsBrowser = { ...config, sshHost, brokerSshHost: Object.hasOwn(config, 'brokerSshHost') ? config.brokerSshHost : changed ? '' : target.vpsBrowser?.brokerSshHost || '' };
   if (changed) {
     target.versionCache = {};
+    target.vmUpdates = {};
     if (target.cloud) {
       if (target !== prefs) target.cloud = { ...target.cloud };
       for (const field of ['botInventoryChecked', 'tokenedProfiles', 'profiles', 'existingBotId', 'existingBotProfile']) delete target.cloud[field];

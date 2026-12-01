@@ -67,7 +67,7 @@ test('saved local-PDF provenance accepts booleans only, preserving legacy tabs',
   assert.deepEqual(prefs.savedTabs, [{ url: 'https://example.com/' }, ...[false, true, false, false, false].map(localPdf => ({ url: 'https://example.com/', localPdf }))]);
 });
 
-test('createSaver debounces, skips unchanged data, and survives write errors', async () => {
+test('createSaver debounces, distinguishes write results, and survives write errors', async () => {
   let data = { n: 1 }, writes = [], failing = false, errors = 0;
   const saver = createSaver({ snapshot: () => data, write: (text) => { if (failing) throw new Error('EPERM'); writes.push(text); }, onError: () => errors++, delayMs: 10 });
   saver.schedule(); saver.schedule(); saver.schedule();
@@ -75,11 +75,13 @@ test('createSaver debounces, skips unchanged data, and survives write errors', a
   assert.equal(writes.length, 1, 'three requests coalesce into one write');
   saver.schedule(); await new Promise((r) => setTimeout(r, 40));
   assert.equal(writes.length, 1, 'unchanged data is not rewritten');
+  assert.equal(saver.flush(), 'unchanged');
   data = { n: 2 }; failing = true;
-  assert.equal(saver.flush(), false); assert.equal(errors, 1);
+  assert.equal(saver.flush(), 'failed'); assert.equal(errors, 1);
   failing = false;
-  assert.equal(saver.flush(), true, 'a failed write is retried on the next flush');
+  assert.equal(saver.flush(), 'written', 'a failed write is retried on the next flush');
   assert.equal(writes.length, 2);
+  assert.equal(saver.flush(), 'unchanged', 'a successful write is clean');
 });
 
 test('coalesce runs an isolated call at once, collapses a burst, and flush runs the rest now', async () => {

@@ -213,7 +213,7 @@ async function failedLegacy(value) {
  let error;failWrite=true;
  try { await command('settings',value); } catch(e) { error=String(e.message||e); }
  finally { failWrite=false; }
- if(!/App data could not be written/.test(error||''))throw Error('Missing real legacy persistence rejection: '+error);
+ if(!/Could not save settings/.test(error||''))throw Error('Missing real legacy persistence rejection: '+error);
  return error;
 }
 async function legacyFailureRecovery() {

@@ -306,15 +306,21 @@ function updateLocked({ updateBusy = false, vmRetrying = false, hermesUpdating =
 const plainText = (value) => String(value || '').replace(/[^A-Za-z0-9 .,:;()+\/-]/g, '').slice(0, 300);
 const snoozeUntil = (now) => Number(now) + SNOOZE_MS;
 
+// Nightly app versions carry the stable base whose host they expect. Strip the
+// prerelease suffix only for this comparison; app self-update version ordering
+// intentionally keeps rejecting prereleases.
+const stableBase = (version) => String(version || '').match(/^(\d+\.\d+\.\d+)(?:-|$)/)?.[1] || String(version || '');
+
 // The persistent banner shown after relaunch while any saved VM still runs an
 // older host than the app, or its last update failed. Only currently
 // configured targets count: a record for a VM whose address was removed must
 // not wedge the banner.
 function vmRetryState(appVersion, vms, targets) {
+  const expected = stableBase(appVersion);
   for (const target of targets || []) {
     const entry = vms?.[target.id];
     if (entry?.failed) return { show: true, version: String(entry.version || ''), failed: String(entry.failed) };
-    if (entry?.version && isNewer(appVersion, entry.version)) return { show: true, version: String(entry.version), failed: '' };
+    if (entry?.version && isNewer(expected, entry.version)) return { show: true, version: String(entry.version), failed: '' };
   }
   return { show: false, version: '', failed: '' };
 }
