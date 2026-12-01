@@ -32,6 +32,19 @@ test('transient errors are retried, a rejected session is not', async () => {
   await assert.rejects(pollComputer('https://api.example', 'sess', { intervalMs: 1, fetchImpl: respond(401) }), /rejected/i);
 });
 
+test('polling survives a longer network outage with capped backoff instead of stranding the wizard', async () => {
+  let calls = 0;
+  const started = Date.now();
+  const result = await pollComputer('https://api.example', 'sess', {
+    intervalMs: 1,
+    maxIntervalMs: 2,
+    fetchImpl: async () => { calls++; if (calls <= 12) throw new Error('network down'); return respond(200, { state: 'ready' })(); },
+  });
+  assert.equal(result.state, 'ready');
+  assert.equal(calls, 13);
+  assert.ok(Date.now() - started < 1000, 'backoff must remain capped after the failure budget is spent');
+});
+
 test('the auth header carries the session', async () => {
   let auth;
   await pollComputer('https://api.example', 'sess-9', { intervalMs: 1, fetchImpl: async (_url, init) => { auth = init.headers.Authorization; return respond(200, { state: 'ready' })(); } });

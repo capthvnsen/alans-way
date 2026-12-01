@@ -936,6 +936,7 @@ function renderCloudOnboarding(card, actions, cloud) {
     const found = cloud.diy && cloud.existingModel;
     card.append(element('h2', '', 'Choose the model login'), element('p', 'settings-note', 'Sign in with your Claude subscription, or paste an Anthropic API key for the agent.'));
     const status = element('p', 'settings-note', found ? `Your server already uses ${found.provider} · ${found.model}.` : '');
+    let signinGeneration = 0;
     const field = element('div', 'field'), lab = element('label', '', 'Anthropic API key'); lab.htmlFor = 'ob-api-key';
     const input = element('input'); input.id = 'ob-api-key'; input.placeholder = 'sk-ant-…'; input.type = 'password'; input.autocomplete = 'off';
     field.append(lab, input);
@@ -945,11 +946,19 @@ function renderCloudOnboarding(card, actions, cloud) {
         status.textContent = 'Starting the sign-in…';
         const result = await command('cloud-model-subscribe');
         status.textContent = result?.detail || '';
-        if (!actions.querySelector('.cloud-check-signin')) actions.append(button('Check sign-in', 'secondary-button cloud-check-signin', async () => {
-          status.textContent = 'Checking…';
-          const check = await command('cloud-model-check');
-          if (!check?.done) status.textContent = check?.detail || 'Still waiting.';
-        }));
+        signinGeneration = result?.generation || 0;
+        if (!signinGeneration) return;
+        if (!actions.querySelector('.cloud-check-signin')) actions.append(
+          button('Check sign-in', 'secondary-button cloud-check-signin', async () => {
+            status.textContent = 'Checking…';
+            const check = await command('cloud-model-check', { generation: signinGeneration });
+            if (!check?.done) status.textContent = check?.detail || 'Still waiting.';
+          }),
+          button('Cancel sign-in', 'secondary-button cloud-cancel-signin', async () => {
+            status.textContent = 'Cancelling…';
+            const cancelled = await command('cloud-model-cancel', { generation: signinGeneration });
+            status.textContent = cancelled?.detail || 'Sign-in cancelled.';
+          }));
       }),
       button('Save API key', 'secondary-button', async () => {
         status.textContent = 'Saving…';
@@ -2585,7 +2594,7 @@ function loadXterm() {
         const view = terminalView(id);
         for (const ev of events) {
           if (ev.type === 'data') view.term.write(ev.data);
-          else { view.term.write('\r\n[Session ended]\r\n'); view.size = ''; }
+          else { view.term.write('\r\n[Terminal disconnected]\r\n'); view.size = ''; }
         }
       }
       terminalPending.clear();
@@ -2640,8 +2649,8 @@ function renderTerminal() {
 }
 function renderTerminalIdle(ended) {
   const windows = state.platform === 'win32', server = (state.vpsBrowser?.sshHost || '').trim();
-  $('terminal-idle-text').textContent = windows ? 'Terminal is not available on Windows yet.' : state.terminalNote || (ended ? 'Session ended.' : `Open a shell on ${server ? `the agent server (${server})` : 'this computer'}.`);
-  $('terminal-start').textContent = ended ? 'Restart terminal' : 'Start terminal';
+  $('terminal-idle-text').textContent = windows ? 'Terminal is not available on Windows yet.' : state.terminalNote || (ended ? 'Terminal disconnected.' : `Open a shell on ${server ? `the agent server (${server})` : 'this computer'}.`);
+  $('terminal-start').textContent = ended ? 'Reconnect' : 'Start terminal';
   $('terminal-start').hidden = windows;
 }
 $('terminal-start').onclick = () => { terminalFocus = true; loadXterm(); window.terminal.start(state.selectedBotId || '_'); };
@@ -2649,9 +2658,15 @@ window.terminal.onData((id, data) => {
   if (typeof window.Terminal === 'function' && window.FitAddon?.FitAddon) { terminalView(id).term.write(data); return; }
   const list = terminalPending.get(id) || []; list.push({ type: 'data', data }); terminalPending.set(id, list); loadXterm();
 });
-window.terminal.onExit((id) => {
+window.terminal.onExit((id, cause) => {
+  if (cause === 'user') {
+    terminalPending.delete(id);
+    const view = terminalViews.get(id);
+    if (view) { view.term.dispose?.(); view.host.remove(); terminalViews.delete(id); }
+    return;
+  }
   if (typeof window.Terminal === 'function' && window.FitAddon?.FitAddon) {
-    const view = terminalViews.get(id); if (view) { view.term.write('\r\n[Session ended]\r\n'); view.size = ''; }
+    const view = terminalViews.get(id); if (view) { view.term.write('\r\n[Terminal disconnected]\r\n'); view.size = ''; }
     return;
   }
   const list = terminalPending.get(id); if (list) list.push({ type: 'exit' });
