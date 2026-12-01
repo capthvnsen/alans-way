@@ -190,7 +190,7 @@ const WEBAPP_PREFERENCES = { partition: WEBAPP_PARTITION, navigateOnDragDrop: fa
 // settings are canvasTab values like the rest, but the strip shows their tab only while one is open (canvasStripTabs).
 const CANVAS_PAGES = { artifacts: '#/artifacts', cron: '#/cron', settings: '#/settings' };
 const CANVAS_TABS = ['browser', 'screen', 'terminal', ...Object.keys(CANVAS_PAGES)];
-let cloudError = '', cloudComputer = null, cloudPollAbort = null, modelAuthChild = null;
+let cloudError = '', cloudComputer = null, cloudPollAbort = null, modelAuthChild = null, modelAuthGeneration = 0, modelAuthInvalidatedGeneration = 0, modelAuthInvalidDetail = '';
 const tabs = new Map();
 vaultLock.setPeers(() => tabs.values());
 const vpsTabs = new Map();
@@ -2961,26 +2961,63 @@ function registerIpc() {
         // The OAuth flow prints a URL once; it opens in the user's browser here
         // while the remote waits, and cloud-model-check polls for the result.
         if (!isSshTarget(host)) throw new Error(sshTargetRefusal(host, 'the server'));
-        if (!modelAuthChild) {
-          modelAuthChild = spawn('ssh', [...TAILNET_SSH_OPTIONS, '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=accept-new', host, posixCommand(cloudModel.authLoginCommand())], { windowsHide: true });
-          let seen = '', opened = false;
-          const feed = (chunk) => {
-            seen = (seen + chunk).slice(-20000);
-            const url = cloudModel.extractAuthUrl(seen);
-            if (url && !opened) { opened = true; shell.openExternal(url).catch(() => {}); }
-            try { if (win && !win.isDestroyed()) win.webContents.send('workspace:cloud-log', String(chunk)); } catch {}
-          };
-          modelAuthChild.stdout.on('data', feed);
-          modelAuthChild.stderr.on('data', feed);
-          const clear = () => { modelAuthChild = null; };
-          modelAuthChild.on('close', clear);
-          modelAuthChild.on('error', clear);
+        if (modelAuthChild) {
+          const old = modelAuthChild;
+          modelAuthChild = null;
+          clearTimeout(old.timeout);
+          modelAuthInvalidatedGeneration = Math.max(modelAuthInvalidatedGeneration, old.generation);
+          modelAuthInvalidDetail = 'That sign-in was replaced. Start it again.';
+          try { old.child.kill(); } catch {}
         }
-        return { done: false, detail: 'The sign-in page opened in your browser. Finish it there, then check again.' };
+        const generation = ++modelAuthGeneration;
+        const child = spawn('ssh', [...TAILNET_SSH_OPTIONS, '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=accept-new', host, posixCommand(cloudModel.authLoginCommand())], { windowsHide: true });
+        const auth = { child, generation, timeout: null };
+        modelAuthChild = auth;
+        auth.timeout = setTimeout(() => {
+          if (modelAuthChild !== auth) return;
+          modelAuthChild = null;
+          modelAuthInvalidatedGeneration = Math.max(modelAuthInvalidatedGeneration, generation);
+          modelAuthInvalidDetail = 'The sign-in timed out. Start it again.';
+          try { child.kill(); } catch {}
+        }, 10 * 60 * 1000);
+        auth.timeout.unref?.();
+        let seen = '', opened = false;
+        const feed = (chunk) => {
+          seen = (seen + chunk).slice(-20000);
+          const url = cloudModel.extractAuthUrl(seen);
+          if (url && !opened) { opened = true; shell.openExternal(url).catch(() => {}); }
+          try { if (win && !win.isDestroyed()) win.webContents.send('workspace:cloud-log', String(chunk)); } catch {}
+        };
+        child.stdout.on('data', feed);
+        child.stderr.on('data', feed);
+        const clear = () => { clearTimeout(auth.timeout); if (modelAuthChild === auth) modelAuthChild = null; };
+        child.on('close', clear);
+        child.on('error', clear);
+        return { done: false, generation, detail: 'The sign-in page opened in your browser. Finish it there, then check again.' };
+      }
+      case 'cloud-model-cancel': {
+        const generation = Number(value.generation);
+        const active = modelAuthChild && (!Number.isFinite(generation) || modelAuthChild.generation === generation) ? modelAuthChild : null;
+        const invalidated = Number.isFinite(generation) && generation > 0 ? generation : active?.generation;
+        if (invalidated) {
+          modelAuthInvalidatedGeneration = Math.max(modelAuthInvalidatedGeneration, invalidated);
+          modelAuthInvalidDetail = 'The sign-in was cancelled. Start it again if you want to use your subscription.';
+        }
+        if (active) {
+          if (modelAuthChild === active) modelAuthChild = null;
+          clearTimeout(active.timeout);
+          try { active.child.kill(); } catch {}
+        }
+        return { done: false, detail: 'Sign-in cancelled.' };
       }
       case 'cloud-model-check': {
         const host = (prefs.vpsBrowser?.sshHost || '').trim();
         if (!host) throw new Error('Connect to the computer first.');
+        const generation = Number(value.generation);
+        if (Number.isFinite(generation) && generation > 0) {
+          if (generation <= modelAuthInvalidatedGeneration) return { done: false, detail: modelAuthInvalidDetail || 'That sign-in is no longer active. Start it again.' };
+          if (generation !== modelAuthGeneration) return { done: false, detail: 'That sign-in was replaced. Start it again.' };
+        } else if (modelAuthGeneration) return { done: false, detail: 'Start the sign-in again from this window.' };
         const status = await sshRun(host, 'hermes auth status anthropic 2>/dev/null');
         if (!cloudModel.authLoggedIn(status.out)) return { done: false, detail: 'Still waiting for the sign-in to finish.' };
         const supervisor = await sshRun(host, 'supervisorctl status 2>/dev/null');
@@ -4355,7 +4392,7 @@ else {
     },
     quit: () => app.quit(),
     exit: code => app.exit(code),
-    teardown: () => { isQuitting = true; sshForward.stop(); hostComputer?.close(); try { modelAuthChild?.kill(); } catch {} pointerFeed?.stop(); clearTimeout(activityTimer); clearInterval(idleTimer); clearInterval(captchaTimer); clearTimeout(onlineTimer); clearTimeout(vpsTimer); clearInterval(vpsMirrorTimer); clearTimeout(vpsMirrorDebounce); prefsSaver.flush(); nativeChat?.flush(); tray?.destroy(); apiServer?.close(); },
+    teardown: () => { isQuitting = true; sshForward.stop(); hostComputer?.close(); try { clearTimeout(modelAuthChild?.timeout); modelAuthChild?.child.kill(); } catch {} pointerFeed?.stop(); clearTimeout(activityTimer); clearInterval(idleTimer); clearInterval(captchaTimer); clearTimeout(onlineTimer); clearTimeout(vpsTimer); clearInterval(vpsMirrorTimer); clearTimeout(vpsMirrorDebounce); prefsSaver.flush(); nativeChat?.flush(); tray?.destroy(); apiServer?.close(); },
     onSaveError: error => logError('browser-save', error),
     onTeardownError: error => logError('quit-teardown', error),
   });

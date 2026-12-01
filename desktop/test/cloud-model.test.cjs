@@ -127,3 +127,66 @@ test('a failed gateway restart after an API key write is an error, not success',
   assert.equal(calls.filter(({ command }) => String(command).startsWith('supervisorctl signal USR1')).length, 1);
 });
 
+test('model sign-in is bounded, and cancel or replacement kills and invalidates the exact child', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const vm = require('node:vm');
+  const { EventEmitter } = require('node:events');
+  const { PassThrough } = require('node:stream');
+  const main = fs.readFileSync(path.join(__dirname, '../src/main.cjs'), 'utf8');
+  const start = main.indexOf('  const runCommand = async');
+  const end = main.indexOf('\n  // Failed actions', start);
+  const commandSource = main.slice(start, end);
+  const prefs = { onboarded: false, cloud: { step: 'model' }, vpsBrowser: { sshHost: 'user@100.64.0.9' } };
+  const timers = [], children = [], killed = [], authStatusReads = [];
+  const setTimer = (fn, ms) => { const timer = { fn, ms, cleared: false, unref() { return this; } }; timers.push(timer); return timer; };
+  const context = vm.createContext({
+    prefs, isSshTarget: require('../src/core.cjs').isSshTarget,
+    modelAuthChild: null, modelAuthGeneration: 0, modelAuthInvalidatedGeneration: 0, modelAuthInvalidDetail: '',
+    nextCloudStep: require('../src/onboarding.cjs').nextCloudStep, setCloudStep: require('../src/onboarding.cjs').setCloudStep,
+    cloudModel: require('../src/cloud-model.cjs'),
+    TAILNET_SSH_OPTIONS: [], posixCommand: (command) => command,
+    setTimeout: setTimer, clearTimeout: (timer) => { if (timer) timer.cleared = true; },
+    spawn: () => {
+      const child = new EventEmitter();
+      child.stdout = new PassThrough(); child.stderr = new PassThrough();
+      child.kill = () => { killed.push(child); return true; };
+      children.push(child);
+      return child;
+    },
+    shell: { openExternal: async () => {} }, win: null,
+    sshRun: async (_host, command) => {
+      if (command.includes('hermes auth status')) { authStatusReads.push(command); return { code: 0, out: 'anthropic: logged in\n' }; }
+      if (command === 'supervisorctl status 2>/dev/null') return { code: 0, out: 'hermes-gateway RUNNING pid 123\n' };
+      return { code: 0, out: '' };
+    },
+    savePreferences() {}, broadcastNow() {}, trustSender() {}, getState: () => ({}),
+  });
+  const run = vm.runInContext(`${commandSource}\nrunCommand;`, context);
+
+  const first = await run(null, 'cloud-model-subscribe');
+  assert.equal(typeof first.generation, 'number');
+  assert.equal(timers[0]?.ms, 10 * 60 * 1000, 'the running device authorization has the ten-minute absolute timeout');
+  const second = await run(null, 'cloud-model-subscribe');
+  assert.notEqual(second.generation, first.generation);
+  assert.deepEqual(killed, [children[0]], 'starting a replacement kills only the superseded child handle');
+  const readsBeforeCancel = authStatusReads.length;
+  await run(null, 'cloud-model-cancel', { generation: second.generation });
+  assert.deepEqual(killed, [children[0], children[1]], 'cancel kills the exact active child handle');
+  for (const generation of [first.generation, second.generation]) {
+    const check = await run(null, 'cloud-model-check', { generation });
+    assert.equal(check.done, false);
+    assert.match(check.detail, /cancelled|replaced|timed out/i);
+  }
+  assert.equal(authStatusReads.length, readsBeforeCancel, 'a cancelled or superseded child never reaches the success path');
+
+  const third = await run(null, 'cloud-model-subscribe');
+  const timeout = timers.find((timer) => timer.ms === 10 * 60 * 1000 && !timer.cleared && timer.fn);
+  timeout.fn();
+  assert.deepEqual(killed.at(-1), children[2], 'the absolute timeout kills the exact child handle');
+  const late = await run(null, 'cloud-model-check', { generation: third.generation });
+  assert.equal(late.done, false);
+  assert.match(late.detail, /timed out/i);
+  assert.equal(prefs.cloud.step, 'model');
+});
+

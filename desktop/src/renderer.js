@@ -936,6 +936,7 @@ function renderCloudOnboarding(card, actions, cloud) {
     const found = cloud.diy && cloud.existingModel;
     card.append(element('h2', '', 'Choose the model login'), element('p', 'settings-note', 'Sign in with your Claude subscription, or paste an Anthropic API key for the agent.'));
     const status = element('p', 'settings-note', found ? `Your server already uses ${found.provider} · ${found.model}.` : '');
+    let signinGeneration = 0;
     const field = element('div', 'field'), lab = element('label', '', 'Anthropic API key'); lab.htmlFor = 'ob-api-key';
     const input = element('input'); input.id = 'ob-api-key'; input.placeholder = 'sk-ant-…'; input.type = 'password'; input.autocomplete = 'off';
     field.append(lab, input);
@@ -945,11 +946,19 @@ function renderCloudOnboarding(card, actions, cloud) {
         status.textContent = 'Starting the sign-in…';
         const result = await command('cloud-model-subscribe');
         status.textContent = result?.detail || '';
-        if (!actions.querySelector('.cloud-check-signin')) actions.append(button('Check sign-in', 'secondary-button cloud-check-signin', async () => {
-          status.textContent = 'Checking…';
-          const check = await command('cloud-model-check');
-          if (!check?.done) status.textContent = check?.detail || 'Still waiting.';
-        }));
+        signinGeneration = result?.generation || 0;
+        if (!signinGeneration) return;
+        if (!actions.querySelector('.cloud-check-signin')) actions.append(
+          button('Check sign-in', 'secondary-button cloud-check-signin', async () => {
+            status.textContent = 'Checking…';
+            const check = await command('cloud-model-check', { generation: signinGeneration });
+            if (!check?.done) status.textContent = check?.detail || 'Still waiting.';
+          }),
+          button('Cancel sign-in', 'secondary-button cloud-cancel-signin', async () => {
+            status.textContent = 'Cancelling…';
+            const cancelled = await command('cloud-model-cancel', { generation: signinGeneration });
+            status.textContent = cancelled?.detail || 'Sign-in cancelled.';
+          }));
       }),
       button('Save API key', 'secondary-button', async () => {
         status.textContent = 'Saving…';

@@ -42,6 +42,7 @@ function fixture({ diy = true, resume = false, step = 'connect', failure, probe,
   const commandSource = source.slice(source.indexOf('  const runCommand = async'), source.indexOf('\n  // Failed actions'));
   const run = vm.runInNewContext(`${connectSource}\n${commandSource}\nrunCommand;`, {
     prefs, isSshTarget, nextCloudStep, setCloudStep,
+    modelAuthChild: null, modelAuthGeneration: 0, modelAuthInvalidatedGeneration: 0, modelAuthInvalidDetail: '',
     trustSender() {}, getState: () => ({ step: prefs.cloud?.step }),
     broadcastNow: () => broadcasts.push(prefs.cloud?.step),
     setTimeout() {}, checkVersionsWhenIdle() {},
