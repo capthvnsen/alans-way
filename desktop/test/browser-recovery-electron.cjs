@@ -363,7 +363,27 @@ if (typeof electron === 'string') {
       hungWc.emit('responsive');
       await until(state, s => s.tabs.some(t => t.id === hung.id && !t.error));
       check('a tab that responds again is usable again', !(await state()).tabs.find(t => t.id === hung.id).error);
+      const replaceable = await command('create-tab', { url: base + '/replaceable' });
+      await until(state, s => s.tabs.some(t => t.id === replaceable.id && !t.loading && !t.error));
+      const replaceableWc = webContents.getAllWebContents().find(w => w.getURL() === base + '/replaceable');
+      await command('control', { id: replaceable.id, controller: 'agent' });
+      replaceableWc.emit('unresponsive');
+      await sleep(2400);
+      check('the unresponsive mark returns before replacement', (await state()).tabs.find(t => t.id === replaceable.id).error === nextStep);
+      await command('navigate', { id: replaceable.id, url: base + '/latest' });
+      await until(state, s => s.tabs.some(t => t.id === replaceable.id && t.url === base + '/latest' && !t.loading));
+      await command('control', { id: replaceable.id, controller: 'agent' });
+      const recoveredSnapshot = await fetch(new URL(`/v1/tabs/${replaceable.id}/snapshot`, connection.url), { headers }).then(async r => ({ status: r.status, body: await r.json() }));
+      check('a cross-document navigation clears the unresponsive mark', recoveredSnapshot.status === 200 && !recoveredSnapshot.body.error, { status: recoveredSnapshot.status, error: recoveredSnapshot.body.error });
     }
+    const pendingHung = await command('create-tab', { url: base + '/pending-hung' });
+    await until(state, s => s.tabs.some(t => t.id === pendingHung.id && !t.loading && !t.error));
+    const pendingWc = webContents.getAllWebContents().find(w => w.getURL() === base + '/pending-hung');
+    pendingWc.emit('unresponsive');
+    await command('navigate', { id: pendingHung.id, url: base + '/latest' });
+    await until(state, s => s.tabs.some(t => t.id === pendingHung.id && t.url === base + '/latest' && !t.loading));
+    await sleep(2400);
+    check('navigation before the unresponsive timer cancels the mark', !(await state()).tabs.find(t => t.id === pendingHung.id).error, (await state()).tabs.find(t => t.id === pendingHung.id));
     check('sibling and conversation survive all recovery/history operations', JSON.stringify(await other.executeJavaScript('({value:draft.value,count:inputCount,url:location.href})')) === JSON.stringify(otherBefore)
       && JSON.stringify(await conversation.executeJavaScript('({value:conversation.value,url:location.href})')) === JSON.stringify(conversationBefore) && (await state()).selectedBotId === before.selectedBotId);
     result.actionPosts = actionPosts;

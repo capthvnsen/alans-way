@@ -9,7 +9,7 @@ const fs = require('node:fs'),
   crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { CDP, AGENT_BROWSER_FLAGS, screenshotClip } = require('../src/cdp.cjs');
-const { pageReadFailure, normalizeUrl, agentPageUrl, redactTabForBot, cdpMethodError, normalizeHost, requireActor, requireAgentRead, requireAgentClaim, reviewedHandoff, isAuthorized, hostShouldReload, errorMessage, TAB_UNRESPONSIVE_MESSAGE, requireResponsiveTab, evaluateForTab, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, cdpChallengeSafe, viewerUrl } = require('../src/core.cjs');
+const { pageReadFailure, normalizeUrl, agentPageUrl, redactTabForBot, cdpMethodError, normalizeHost, requireActor, requireAgentRead, requireAgentClaim, reviewedHandoff, isAuthorized, hostShouldReload, errorMessage, TAB_UNRESPONSIVE_MESSAGE, requireResponsiveTab, clearUnresponsiveTab, evaluateForTab, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, cdpChallengeSafe, viewerUrl } = require('../src/core.cjs');
 const agentInputModule = require('../src/agent-input.cjs');
 const { isReadOnlyScript } = require('../src/commit-patterns.cjs');
 const batchFlow = require('../src/batch-flow.cjs');
@@ -230,6 +230,11 @@ async function serve() {
     // browser command bound is the cheap signal available here; the timed-out
     // script may still run later, so the tab is not trusted again.
     wc.executeJavaScript = (expression) => evaluateForTab(t, execute, expression);
+    const navigationListener = (m) => {
+      if (tabs.get(t.id) !== t) { cdp.listeners.delete(navigationListener); return; }
+      if (m.sessionId === wc.sessionId && m.method === 'Page.frameNavigated' && m.params?.frame && !m.params.frame.parentId) clearUnresponsiveTab(t);
+    };
+    cdp.listeners.add(navigationListener);
     tabs.set(t.id, t);
     sessionOwner.set(wc.sessionId, { tab: t, targetId: data.targetId });
     // Dialog and navigation events need Page enabled, including on a tab

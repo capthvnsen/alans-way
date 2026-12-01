@@ -3,7 +3,7 @@ process.env.HERMES_WORKSPACE_REQUIRE_TAILNET = '1';
 const { ip: fixtureTailnet, otherIp: fixtureTailnetOther } = require('./tailnet-fixture.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { normalizeUrl, agentPageUrl, faviconTarget, faviconQueue, redactTabForBot, cdpMethodError, parseRemoteUrl, isSshTarget, normalizeHost, requireActor, requireAgentRead, requireAgentClaim, takeoverDelay, reviewedHandoff, continuedOnVm, isAuthorized, sanitizeBots, retargetMissingTab, needsContinuedEpoch, hostShouldReload, errorMessage, TAB_UNRESPONSIVE_MESSAGE, evaluateForTab, followVmRemoteUrl, handbackRequest, nextHandback, liveHandback, HANDBACK_MS, dialogAnswer, answerDialog } = require('../src/core.cjs');
+const { normalizeUrl, agentPageUrl, faviconTarget, faviconQueue, redactTabForBot, cdpMethodError, parseRemoteUrl, isSshTarget, normalizeHost, requireActor, requireAgentRead, requireAgentClaim, takeoverDelay, reviewedHandoff, continuedOnVm, isAuthorized, sanitizeBots, retargetMissingTab, needsContinuedEpoch, hostShouldReload, errorMessage, TAB_UNRESPONSIVE_MESSAGE, evaluateForTab, clearUnresponsiveTab, followVmRemoteUrl, handbackRequest, nextHandback, liveHandback, HANDBACK_MS, dialogAnswer, answerDialog } = require('../src/core.cjs');
 const { controlsDelta, snapshotExpression, settleSnapshot, readEffect } = require('../src/browser-page.cjs');
 const { locateElement } = require('../src/agent-input.cjs');
 const { omitIcons } = require('../src/omit-icons.cjs');
@@ -685,4 +685,14 @@ test('a CDP evaluate timeout marks its tab unrecoverable and later evaluates fai
   let called = false;
   await assert.rejects(evaluateForTab(tab, async () => { called = true; return 1; }, '1'), (error) => error.status === 503 && error.message === TAB_UNRESPONSIVE_MESSAGE);
   assert.equal(called, false, 'no later evaluate reaches the wedged renderer');
+});
+
+test('a replacement document clears only the unresponsive mark and its own error text', () => {
+  const tab = { unresponsive: true, error: TAB_UNRESPONSIVE_MESSAGE };
+  assert.equal(clearUnresponsiveTab(tab), true);
+  assert.deepEqual(tab, { unresponsive: false, error: '' });
+  assert.equal(clearUnresponsiveTab(tab), false, 'already clear');
+  const crash = { unresponsive: true, error: 'This page stopped. Reload to reconnect.' };
+  assert.equal(clearUnresponsiveTab(crash), true);
+  assert.deepEqual(crash, { unresponsive: false, error: 'This page stopped. Reload to reconnect.' }, 'a different error is not ours to erase');
 });

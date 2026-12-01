@@ -17,7 +17,7 @@ const { pathToFileURL, fileURLToPath } = require('node:url');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const { spawn, execFileSync } = require('node:child_process');
-const { pageReadFailure, readCapped, normalizeUrl, agentPageUrl, agentHostBarrier, faviconTarget, faviconQueue, redactTabForBot, continuedOnVm, cdpMethodError, parseRemoteUrl, isSshTarget, normalizeHost, requireActor: requireActorCore, requireAgentRead, requireAgentClaim, takeoverDelay, reviewedHandoff, isAuthorized, sanitizeBots, errorMessage, TAB_UNRESPONSIVE_MESSAGE, requireResponsiveTab, followVmRemoteUrl, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, cdpChallengeSafe } = require('./core.cjs');
+const { pageReadFailure, readCapped, normalizeUrl, agentPageUrl, agentHostBarrier, faviconTarget, faviconQueue, redactTabForBot, continuedOnVm, cdpMethodError, parseRemoteUrl, isSshTarget, normalizeHost, requireActor: requireActorCore, requireAgentRead, requireAgentClaim, takeoverDelay, reviewedHandoff, isAuthorized, sanitizeBots, errorMessage, TAB_UNRESPONSIVE_MESSAGE, requireResponsiveTab, clearUnresponsiveTab, followVmRemoteUrl, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, cdpChallengeSafe } = require('./core.cjs');
 const { createAvatarStore, AVATAR_SCHEME } = require('./avatar-store.cjs');
 const { sameOriginWindow, queueWithDeadline, resolveChatSurface, usableSurfaces, surfaceForBot, inboxRow, canvasStripTabs, keepBots, writePrivateJson, normalizePreferences, coalesce, createSaver, createRetry, hostAllowed, fileUrlMatches, linuxTrayUsable, pollTier, watchChange, tailscaleSshHost, tailscaleSshHostAsync, createPointerFeed } = require('./shell-support.cjs');
 const { buildAgentPrompt } = require('./agent-prompt.cjs');
@@ -1168,7 +1168,7 @@ function createTab({ url = 'about:blank', filePath = '', openerId = '', botId = 
     if (liveBrowserFrames()) tab.navigationUrl = '';
     tab.loading = false; installViewerDrop(); savePreferencesSoon(); broadcast();
   });
-  view.webContents.on('did-navigate', (_event, url) => { tab.navigationUrl = ''; tab.recoveryUrl = ''; tab.refs.clear(); tab.snapshotStamp = null; tab.scan = null; tab.lastRead = null; tab.favicon = ''; tab.faviconSeq = (tab.faviconSeq || 0) + 1; tab.generation++; const pdfTitle = pdfUrlTitle(url); if (pdfTitle) tab.title = pdfTitle; if (tab.controller === 'agent') { view.webContents.executeJavaScript(tintScript(true)).catch(() => {}); scheduleVpsMirror(); } broadcast(); });
+  view.webContents.on('did-navigate', (_event, url) => { clearTimeout(unresponsiveTimer); clearUnresponsiveTab(tab); tab.documentStamp = (tab.documentStamp || 0) + 1; tab.navigationUrl = ''; tab.recoveryUrl = ''; tab.refs.clear(); tab.snapshotStamp = null; tab.scan = null; tab.lastRead = null; tab.favicon = ''; tab.faviconSeq = (tab.faviconSeq || 0) + 1; tab.generation++; const pdfTitle = pdfUrlTitle(url); if (pdfTitle) tab.title = pdfTitle; if (tab.controller === 'agent') { view.webContents.executeJavaScript(tintScript(true)).catch(() => {}); scheduleVpsMirror(); } broadcast(); });
   view.webContents.on('page-favicon-updated', (event, favicons) => { resolveFavicon(tab, favicons).catch(() => {}); });
   view.webContents.on('did-navigate-in-page', () => { tab.generation++; if (tab.controller === 'agent') scheduleVpsMirror(); broadcast(); });
   view.webContents.on('did-fail-load', (_e, code, description, url, isMainFrame) => {
@@ -1181,8 +1181,9 @@ function createTab({ url = 'about:blank', filePath = '', openerId = '', botId = 
   let unresponsiveTimer;
   view.webContents.on('unresponsive', () => {
     clearTimeout(unresponsiveTimer);
+    const documentStamp = tab.documentStamp || 0;
     unresponsiveTimer = setTimeout(() => {
-      if (view.webContents.isDestroyed() || !tabs.has(tab.id) || tab.unresponsive) return;
+      if (view.webContents.isDestroyed() || !tabs.has(tab.id) || tab.unresponsive || (tab.documentStamp || 0) !== documentStamp) return;
       tab.unresponsive = true;
       tab.loading = false;
       tab.refs.clear(); tab.snapshotStamp = null; tab.scan = null; tab.lastRead = null; tab.generation++;
@@ -1193,12 +1194,13 @@ function createTab({ url = 'about:blank', filePath = '', openerId = '', botId = 
   // A heavy page can freeze for a few seconds and come back; the tab is usable again when it does.
   view.webContents.on('responsive', () => {
     clearTimeout(unresponsiveTimer);
-    if (!tab.unresponsive) return;
-    tab.unresponsive = false;
-    if (tab.error === TAB_UNRESPONSIVE_MESSAGE) tab.error = '';
+    if (!clearUnresponsiveTab(tab)) return;
     broadcast();
   });
   view.webContents.on('render-process-gone', () => {
+    clearTimeout(unresponsiveTimer);
+    clearUnresponsiveTab(tab);
+    tab.documentStamp = (tab.documentStamp || 0) + 1;
     tab.recoveryUrl = tab.navigationUrl || view.webContents.getURL() || tab.requestedUrl;
     tab.navigationUrl = ''; tab.loading = false;
     tab.refs.clear(); tab.snapshotStamp = null; tab.scan = null; tab.lastRead = null; tab.generation++;
