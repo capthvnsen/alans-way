@@ -29,13 +29,46 @@
       const row = [...list.children].find((node) => node.dataset.id && offsetOf(node) + node.offsetHeight > scroller.scrollTop);
       scrolls.set(draftKey(), { pinned, shown, top: scroller.scrollTop, id: row?.dataset.id, delta: row ? scroller.scrollTop - offsetOf(row) : 0 });
     };
-    // Rows near the view paint at full height over the next frames, so the anchor is set again.
-    const restoreScroll = (key = draftKey(), frames = 2) => {
+    // Rows near the view paint at full height as content-visibility lets them in, which can
+    // take more than a fixed frame or two. Keep reseating the anchor until the layout is quiet.
+    let restoring = null, restoreFrame = 0;
+    const endRestore = () => {
+      if (restoreFrame) cancelAnimationFrame(restoreFrame);
+      restoreFrame = 0;
+      restoring = null;
+    };
+    const scheduleRestore = () => {
+      if (restoring && !restoreFrame) restoreFrame = requestAnimationFrame(restoreStep);
+    };
+    const noteRestoreLayout = () => {
+      if (!restoring) return;
+      restoring.dirty = true;
+      restoring.stable = 0;
+      scheduleRestore();
+    };
+    function restoreStep() {
+      restoreFrame = 0;
+      const current = restoring;
+      if (!current) return;
+      if (!visible || current.key !== draftKey()) { endRestore(); return; }
+      const row = current.id && [...list.children].find((node) => node.dataset.id === current.id);
+      const rowTop = row && offsetOf(row);
+      scroller.scrollTop = row ? rowTop + current.delta : current.top;
+      current.expected = scroller.scrollTop;
+      const signature = row ? `${scroller.scrollHeight}|${Math.round(rowTop)}|${Math.round(row.offsetHeight)}` : `${scroller.scrollHeight}|`;
+      if (signature === current.signature) current.stable += 1;
+      else { current.signature = signature; current.stable = 0; }
+      if (current.dirty) { current.stable = 0; current.dirty = false; }
+      current.frames += 1;
+      if (current.frames >= 30 || current.stable >= 3) endRestore();
+      else scheduleRestore();
+    }
+    const restoreScroll = (key = draftKey()) => {
       const saved = scrolls.get(key);
       if (!visible || !saved || saved.pinned || key !== draftKey()) return;
-      const row = saved.id && [...list.children].find((node) => node.dataset.id === saved.id);
-      scroller.scrollTop = row ? offsetOf(row) + saved.delta : saved.top;
-      if (row && frames) requestAnimationFrame(() => restoreScroll(key, frames - 1));
+      endRestore();
+      restoring = { key, id: saved.id, delta: saved.delta, top: saved.top, signature: '', stable: 0, frames: 0, dirty: false };
+      restoreStep();
     };
     const mark = (name) => requestAnimationFrame(() => setTimeout(() => marks.push({ name, t: performance.now() }), 0));
     const draftKey = () => state?.activeId || 'new';
@@ -65,7 +98,11 @@
     scroller.setAttribute('aria-label', 'Messages');
     const list = el('div', 'nc-list'), live = el('div', 'nc-live'), empty = el('div', 'nc-empty hidden');
     scroller.append(empty, list, live);
-    const jump = button('nc-jump hidden', 'Jump to latest', () => { pinned = true; toBottom(); jump.classList.add('hidden'); });
+    const jump = button('nc-jump hidden', 'Jump to latest', () => { endRestore(); pinned = true; toBottom(); jump.classList.add('hidden'); });
+    root.addEventListener('keydown', (event) => {
+      if (!['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key) || !scroller.contains(event.target)) return;
+      endRestore();
+    }, true);
     const middle = el('div', 'nc-body');
     middle.append(scroller, jump);
     const hint = el('div', 'nc-hint hidden', 'Wait for the reply to finish, or press Stop');
@@ -219,10 +256,16 @@
 
     const toBottom = () => { scroller.scrollTop = scroller.scrollHeight; };
     // Rows grow from their estimated height once painted (content-visibility), so a pinned view follows.
-    const follow = new ResizeObserver(() => { if (visible && pinned) toBottom(); });
+    const follow = new ResizeObserver(() => {
+      if (visible && pinned) toBottom();
+      else if (visible) noteRestoreLayout();
+    });
     for (const node of [scroller, list, live]) follow.observe(node);
+    list.addEventListener('contentvisibilityautostatechange', noteRestoreLayout, true);
+    for (const type of ['wheel', 'touchstart', 'pointerdown']) scroller.addEventListener(type, endRestore, { passive: true });
     scroller.addEventListener('scroll', () => {
       if (!visible) return;
+      if (restoring?.expected !== undefined && Math.abs(scroller.scrollTop - restoring.expected) > 1) endRestore();
       pinned = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
       if (pinned) jump.classList.add('hidden');
       if (scroller.scrollTop < 800 && !growing) growOlder();
@@ -449,6 +492,7 @@
       },
       dispose() {
         disposed = true;
+        endRestore();
         clearInterval(compactTimer);
         follow.disconnect();
         if (typeof unsubscribe === 'function') unsubscribe();
