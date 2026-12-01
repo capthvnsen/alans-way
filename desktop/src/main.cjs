@@ -2055,10 +2055,20 @@ async function runSetupCheck() {
 }
 // Every server-address save drops evidence from the previous machine.
 function setServerConfig(config, target = prefs) {
-  const changed = config.sshHost !== target.vpsBrowser?.sshHost;
-  target.vpsBrowser = { ...config, brokerSshHost: Object.hasOwn(config, 'brokerSshHost') ? config.brokerSshHost : changed ? '' : target.vpsBrowser?.brokerSshHost || '' };
+  // The user part stays case-sensitive; DNS hostnames and IPv6 brackets do not.
+  const identity = (value) => {
+    const text = String(value || '').trim();
+    const at = text.lastIndexOf('@');
+    const user = at === -1 ? '' : text.slice(0, at + 1);
+    const host = (at === -1 ? text : text.slice(at + 1)).toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+    return `${user}${host}`;
+  };
+  const sshHost = String(config.sshHost || '').trim();
+  const changed = identity(sshHost) !== identity(target.vpsBrowser?.sshHost);
+  target.vpsBrowser = { ...config, sshHost, brokerSshHost: Object.hasOwn(config, 'brokerSshHost') ? config.brokerSshHost : changed ? '' : target.vpsBrowser?.brokerSshHost || '' };
   if (changed) {
     target.versionCache = {};
+    target.vmUpdates = {};
     if (target.cloud) {
       if (target !== prefs) target.cloud = { ...target.cloud };
       for (const field of ['botInventoryChecked', 'tokenedProfiles', 'profiles', 'existingBotId', 'existingBotProfile']) delete target.cloud[field];
