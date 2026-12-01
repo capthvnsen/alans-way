@@ -102,6 +102,37 @@ if (!process.versions.electron) {
     const scroller = '#native-pane .nc-scroll';
     const scrollTop = () => run(`document.querySelector('${scroller}').scrollTop`);
     const atBottom = () => run(`(() => { const s = document.querySelector('${scroller}'); return s.scrollHeight - s.scrollTop - s.clientHeight < 2; })()`);
+    // Scroll as a user does: real wheel input over the transcript, then wait until scrolling is quiet.
+    const userWheel = async (deltaY) => {
+      const point = await run(`(() => { const r = document.querySelector('${scroller}').getBoundingClientRect(); return { x: Math.floor(r.left + r.width / 2), y: Math.floor(r.top + r.height / 2) }; })()`);
+      await run(`(() => {
+        const s = document.querySelector('${scroller}');
+        window.__ncWheelDone = new Promise((resolve) => {
+          let noScroll, quiet, fallback;
+          const finish = () => { clearTimeout(noScroll); clearTimeout(quiet); clearTimeout(fallback); s.removeEventListener('scroll', moved); resolve(true); };
+          function moved() { clearTimeout(noScroll); clearTimeout(quiet); quiet = setTimeout(finish, 70); }
+          noScroll = setTimeout(finish, 120);
+          fallback = setTimeout(finish, 1000);
+          s.addEventListener('scroll', moved, { passive: true });
+        });
+        return true;
+      })()`);
+      // Electron's input pipeline uses the physical wheel sign: negative deltaY scrolls down.
+      shell.sendInputEvent({ type: 'mouseWheel', x: point.x, y: point.y, deltaX: 0, deltaY: -Math.round(deltaY), wheelTicksX: 0, wheelTicksY: -Math.sign(deltaY), hasPreciseScrollingDeltas: true, canScroll: true });
+      await run('window.__ncWheelDone');
+    };
+    const userScrollTo = async (target) => {
+      for (let i = 0; i < 80; i++) {
+        const top = await scrollTop();
+        if (Math.abs(top - target) <= 8) return top;
+        await userWheel(Math.max(-480, Math.min(480, target - top)));
+      }
+      throw new Error(`wheel scrolling did not reach ${target}`);
+    };
+    const userScrollToBottom = async () => {
+      for (let i = 0; i < 80 && !(await atBottom()); i++) await userWheel(480);
+      if (!(await atBottom())) throw new Error('wheel scrolling did not reach the bottom');
+    };
     const topRow = () => run(`(() => { const s = document.querySelector('${scroller}'), edge = s.getBoundingClientRect().top; const row = [...s.querySelectorAll('.nc-list > .nc-row[data-id]')].find(r => r.getBoundingClientRect().bottom > edge); return row && [row.dataset.id, Math.round(row.getBoundingClientRect().top - edge)]; })()`);
     const draft = () => run(`document.querySelector('#native-pane textarea').value`);
     const streamDelay = (ms) => fetch(`${process.env.NATIVE_CHAT_URL}/__stream-delay?ms=${ms}`);
@@ -230,7 +261,7 @@ if (!process.versions.electron) {
       await until(() => saved().nativeSessions?.['1001'] === bigId, 'A conversation remembered');
       await until(() => run(`document.querySelectorAll('#native-pane .nc-list > .nc-row').length >= 60`), 'thread painted');
       await type('half-written thought');
-      await run(`document.querySelector('${scroller}').scrollTop = 4000`);
+      await userScrollTo(4000);
       await sleep(150);
       const anchor = await topRow(), sameView = (back) => back[0] === anchor[0] && Math.abs(back[1] - anchor[1]) < 4;
       assert.ok(await scrollTop() > 1000 && !(await atBottom()), 'scrolled into the thread');
@@ -245,7 +276,20 @@ if (!process.versions.electron) {
       await sleep(150);
       assert.equal(await draft(), 'half-written thought', 'draft kept per conversation');
       assert.ok(sameView(await topRow()), `scroll restored per conversation (${anchor} vs ${await topRow()})`);
-      await run(`(() => { const s = document.querySelector('${scroller}'); s.scrollTop = s.scrollHeight; })()`);
+      // Wheel up through never-painted rows in steps. Browser scroll anchoring must keep the same
+      // row at the top while the rows above it expand; the view must not jump on its own.
+      let upward = 0;
+      for (let step = 0; step < 4; step++) {
+        const before = await scrollTop();
+        await userScrollTo(Math.max(0, before - 600));
+        upward += before - await scrollTop();
+        const steady = await topRow();
+        await sleep(300);
+        const later = await topRow();
+        assert.ok(steady && later && steady[0] === later[0] && Math.abs(later[1] - steady[1]) < 4, `view steady scrolling up at step ${step} (${steady} vs ${later})`);
+      }
+      assert.ok(upward >= 2000, `scrolled up through history (${upward}px)`);
+      await userScrollToBottom();
       await sleep(150);
       assert.ok(await atBottom(), 'pinned to the bottom');
       await go('1002', 'hermes-desktop');

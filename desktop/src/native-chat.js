@@ -32,17 +32,8 @@
     // Rows near the view paint at full height as content-visibility lets them in. Keep the
     // anchor as an intent for a bounded time and reseat it as soon as layout reports a change;
     // counting animation frames loses on a slow or throttled machine.
-    let restoring = null, restoreTimer = 0, restoreQueued = false, internalWrite = false, inputScrollAt = -Infinity;
-    const internalScrollTops = [];
-    const writeScroll = (top) => {
-      const before = scroller.scrollTop;
-      internalWrite = true;
-      try { scroller.scrollTop = top; } finally { internalWrite = false; }
-      if (scroller.scrollTop !== before) {
-        internalScrollTops.push(scroller.scrollTop);
-        if (internalScrollTops.length > 16) internalScrollTops.shift();
-      }
-    };
+    let restoring = null, restoreTimer = 0, restoreQueued = false, lastUserInputAt = -Infinity, scrollPointer = null, lastScrollTop = 0, inputScrollDirection = 0;
+    const writeScroll = (top) => { scroller.scrollTop = top; lastScrollTop = scroller.scrollTop; };
     const endRestore = () => {
       clearTimeout(restoreTimer);
       restoreTimer = 0;
@@ -100,31 +91,6 @@
     const linkBanner = el('div', 'nc-conn hidden');
     linkBanner.setAttribute('role', 'status');
     const scroller = el('div', 'nc-scroll');
-    scroller.style.overflowAnchor = 'none';
-    // Direct assignments are user/test intent, while writes through writeScroll are layout
-    // following. Wrapping this one element's property lets a bottomwards assignment keep its
-    // intent even when rows grow before the asynchronous scroll event.
-    const externalScrollTops = [], scrollTopProperty = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
-    if (scrollTopProperty?.get && scrollTopProperty.set) {
-      Object.defineProperty(scroller, 'scrollTop', {
-        configurable: true,
-        get() { return scrollTopProperty.get.call(this); },
-        set(value) {
-          const external = !internalWrite;
-          const before = scrollTopProperty.get.call(this);
-          const bottom = external && Number(value) + this.clientHeight >= this.scrollHeight - 2;
-          scrollTopProperty.set.call(this, value);
-          if (!external) return;
-          const top = scrollTopProperty.get.call(this);
-          if (top !== before) {
-            externalScrollTops.push({ top, bottom });
-            if (externalScrollTops.length > 8) externalScrollTops.shift();
-          }
-          endRestore();
-          pinned = bottom || this.scrollHeight - top - this.clientHeight < 80;
-        },
-      });
-    }
     scroller.setAttribute('role', 'log');
     scroller.setAttribute('aria-label', 'Messages');
     const list = el('div', 'nc-list'), live = el('div', 'nc-live'), empty = el('div', 'nc-empty hidden');
@@ -132,7 +98,8 @@
     const jump = button('nc-jump hidden', 'Jump to latest', () => { endRestore(); pinned = true; toBottom(); jump.classList.add('hidden'); });
     root.addEventListener('keydown', (event) => {
       if (!['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key) || !scroller.contains(event.target)) return;
-      inputScrollAt = performance.now();
+      inputScrollDirection = ['ArrowUp', 'PageUp', 'Home'].includes(event.key) ? -1 : 1;
+      lastUserInputAt = performance.now();
       endRestore();
     }, true);
     const middle = el('div', 'nc-body');
@@ -293,24 +260,36 @@
       else if (visible) noteRestoreLayout();
     });
     for (const node of [scroller, list, live]) follow.observe(node);
-    for (const type of ['wheel', 'touchstart']) scroller.addEventListener(type, () => { inputScrollAt = performance.now(); endRestore(); }, { passive: true });
-    scroller.addEventListener('pointerdown', endRestore, { passive: true });
+    list.addEventListener('contentvisibilityautostatechange', noteRestoreLayout, true);
+    // Only real input makes a scroll a user scroll. App writes, clamped writes that never moved,
+    // and scroll-anchoring adjustments produce scroll events too; they must never rewrite intent.
+    const noteUserInput = () => { lastUserInputAt = performance.now(); endRestore(); };
+    scroller.addEventListener('wheel', (event) => { inputScrollDirection = Math.sign(event.deltaY); noteUserInput(); }, { passive: true });
+    for (const type of ['touchstart', 'touchmove']) scroller.addEventListener(type, () => { inputScrollDirection = 0; noteUserInput(); }, { passive: true });
+    scroller.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      const box = scroller.getBoundingClientRect();
+      if (event.clientX < box.right - 24) return;
+      scrollPointer = event.pointerId;
+      inputScrollDirection = 0;
+      noteUserInput();
+    }, { passive: true });
+    scroller.addEventListener('pointermove', (event) => { if (event.pointerId === scrollPointer) noteUserInput(); }, { passive: true });
+    for (const type of ['pointerup', 'pointercancel']) scroller.addEventListener(type, (event) => {
+      if (event.pointerId !== scrollPointer) return;
+      scrollPointer = null;
+      noteUserInput();
+    }, { passive: true });
     scroller.addEventListener('scroll', () => {
+      const top = scroller.scrollTop, movement = top - lastScrollTop;
+      lastScrollTop = top;
       if (!visible) return;
-      const takeMatching = (writes, object) => {
-        let at = -1;
-        for (let i = writes.length - 1; i >= 0; i--) if (Math.abs(scroller.scrollTop - (object ? writes[i].top : writes[i])) <= 1) { at = i; break; }
-        if (at < 0) return null;
-        const found = writes[at];
-        writes.splice(0, at + 1);
-        return found;
-      };
-      const external = takeMatching(externalScrollTops, true);
-      const input = performance.now() - inputScrollAt < 500;
-      const internal = !external && !input && internalScrollTops.some((top) => Math.abs(scroller.scrollTop - top) <= 1);
-      if (!internal) {
+      const input = scrollPointer !== null || performance.now() - lastUserInputAt < 500;
+      const direction = !inputScrollDirection || !movement || Math.sign(movement) === inputScrollDirection;
+      const user = input && movement !== 0 && direction;
+      if (user) {
         endRestore();
-        pinned = external?.bottom || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+        pinned = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
       }
       if (pinned) jump.classList.add('hidden');
       if (scroller.scrollTop < 800 && !growing) growOlder();
