@@ -1,12 +1,13 @@
 // Screenshots of the real app for agents that cannot look at a screen: runs it hidden (see src/hidden-mode.cjs) with a
 // throwaway profile and fake data only, drives it to a few named states and writes one PNG per state.
-//   npm run ui:shot -- --out <dir> [--state home|chat|compact|settings|newtab|unified|unified-picker|unified-busy]
+//   npm run ui:shot -- --out <dir> [--state <one of the STATES below>]
 const fs = require('node:fs');
 const path = require('node:path');
 
 const WIDTH = 1440, HEIGHT = 900;
 const UNIFIED_STATES = ['unified', 'unified-picker', 'unified-busy'];
-const STATES = ['home', 'chat', 'compact', 'settings', 'newtab', ...UNIFIED_STATES];
+const SETTINGS_STATES = ['settings-bots', 'settings-browser', 'settings-recordings', 'settings-computer', 'settings-connections', 'settings-updates', 'settings-about'];
+const STATES = ['home', 'narrow', 'chat', 'compact', 'onboarding', 'connect-server', 'connect-error', 'settings', ...SETTINGS_STATES, 'newtab', ...UNIFIED_STATES];
 const KEY = 'mock-key-0000000000000001';
 
 if (!process.versions.electron) {
@@ -99,16 +100,40 @@ if (!process.versions.electron) {
       await contents.executeJavaScript('document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))');
       await sleep(300);
     };
-    const shoot = async (name, contents = shell) => {
+    const shoot = async (name, contents = shell, width = WIDTH, height = HEIGHT) => {
       await settle(contents);
       const image = await contents.capturePage();
       assert.ok(!image.isEmpty(), `${name}: the page painted nothing`);
-      // Retina and non-retina machines differ only in scale, so every shot is brought to the same pixel size.
-      const fixed = image.getSize().width === WIDTH ? image : image.resize({ width: WIDTH, height: HEIGHT, quality: 'best' });
+      // Retina and non-retina machines differ only in scale, so each shot is brought to its state's nominal pixel size.
+      const fixed = image.getSize().width === width ? image : image.resize({ width, height, quality: 'best' });
       fs.writeFileSync(path.join(out, `${name}.png`), fixed.toPNG());
       console.log(`wrote ${name}.png`);
     };
     const wanted = name => !only || only === name;
+
+    // The wizard is rendered by the real renderer, but driven locally here so entering its DIY card
+    // cannot leave a half-configured server in the throwaway profile's later states.
+    const showOnboarding = async cloud => {
+      await run(`renderOnboarding(false); render({ ...state, onboarding: true, activeTabId: '', canvasTab: 'browser', telegramStatus: 'offline', inApplications: true, cloud: ${JSON.stringify(cloud)} })`);
+      await until(() => run(`!document.getElementById('onboarding').classList.contains('hidden')`), 'onboarding visible');
+    };
+    if (wanted('onboarding')) {
+      await run('onboardingStep = 1');
+      await showOnboarding({});
+      await until(() => run(`document.getElementById('onboarding').textContent.includes('Welcome to Alan’s Workspace')`), 'onboarding first step');
+      await shoot('onboarding');
+    }
+    if (wanted('connect-server') || wanted('connect-error')) {
+      await showOnboarding({ diy: true, step: 'connect' });
+      await until(() => run(`!!document.getElementById('ob-diy-host')`), 'own-server connect field');
+      if (wanted('connect-server')) await shoot('connect-server');
+      if (wanted('connect-error')) {
+        await run(`(() => { const input = document.getElementById('ob-diy-host'); input.value = 'bad address'; document.querySelector('#onboarding .primary-button').click(); })()`);
+        await until(() => run(`document.getElementById('onboarding').textContent.includes('Enter the server SSH address as user@Tailscale-IP')`), 'connect validation error');
+        await shoot('connect-error');
+      }
+    }
+    if (wanted('onboarding') || wanted('connect-server') || wanted('connect-error')) await run('renderOnboarding(false)');
 
     await run(`workspace.command('settings', { nativeChatUrl: ${JSON.stringify(process.env.NATIVE_CHAT_URL)}, nativeChatKey: ${JSON.stringify(KEY)} })`);
     await until(async () => (await run('nativeChat.getState()')).configured, 'native chat configured');
@@ -117,6 +142,15 @@ if (!process.versions.electron) {
     await push();
     await until(() => run(`document.querySelectorAll('#bot-list .bot-row').length === ${bots.length}`), 'bot rows');
     if (wanted('home')) await shoot('home');
+    if (wanted('narrow')) {
+      const [minimumWidth, minimumHeight] = win.getMinimumSize();
+      const narrowWidth = minimumWidth || 1120, narrowHeight = minimumHeight || 680;
+      win.setContentSize(narrowWidth, narrowHeight);
+      await until(() => run(`innerWidth === ${narrowWidth} && innerHeight === ${narrowHeight}`), 'minimum window size');
+      await shoot('narrow', shell, narrowWidth, narrowHeight);
+      win.setContentSize(WIDTH, HEIGHT);
+      await until(() => run(`innerWidth === ${WIDTH} && innerHeight === ${HEIGHT}`), 'standard window size');
+    }
 
     const conversation = await until(async () => (await run('nativeChat.getState()')).sessions?.find(s => s.title === 'pong: hello world'), 'the mock conversation');
     await run(`nativeChat.command('open', { sessionId: ${JSON.stringify(conversation.id)} })`);
@@ -138,10 +172,22 @@ if (!process.versions.electron) {
       await shoot('compact');
     }
 
-    if (wanted('settings')) {
+    const settingsShots = [
+      ['bots', 'settings-bots'], ['browser', 'settings-browser'], ['recordings', 'settings-recordings'],
+      ['computer', 'settings-computer'], ['connections', 'settings-connections'], ['support', 'settings-updates'], ['about', 'settings-about'],
+    ];
+    if (wanted('settings') || settingsShots.some(([, name]) => wanted(name))) {
       await run(`document.getElementById('settings-fallback').click()`);
       await until(() => run(`!document.getElementById('modal').classList.contains('hidden')`), 'settings open');
-      await shoot('settings');
+      if (wanted('settings')) await shoot('settings');
+      for (const [category, name] of settingsShots) {
+        if (!wanted(name)) continue;
+        if (!await run(`!!document.getElementById('settings-category-${category}')`)) { console.log(`skipped ${name}: category unavailable on this platform`); continue; }
+        await run(`document.getElementById('settings-category-${category}').click()`);
+        await until(() => run(`document.getElementById('settings-category-${category}')?.getAttribute('aria-selected') === 'true'`), `${name} category`);
+        await run(`document.getElementById('settings-content').scrollTop = 0`);
+        await shoot(name);
+      }
       await run(`document.getElementById('modal-close').click()`);
     }
 
