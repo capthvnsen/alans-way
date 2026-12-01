@@ -11,7 +11,7 @@ MCP client ──transport──▶ VM: workspace-router.cjs ──ssh──▶ 
                                      └── computer offline ──▶ VM browser host (mirrored tabs)
 ```
 
-Everything after the router is the Hermes path, unchanged. The router ships with the Alan's Way plugin; the SSH setup tool runs from a checkout of [`capthvnsen/alans-way-agents`](https://github.com/capthvnsen/alans-way-agents); the app enforces the desktop lease and the approval gate.
+Everything after the router is the Hermes path, unchanged. The router ships with the Open Alan plugin; the SSH setup tool runs from a checkout of [`capthvnsen/alans-way-agents`](https://github.com/capthvnsen/alans-way-agents); the app enforces the desktop lease and the approval gate.
 
 ## Transport
 

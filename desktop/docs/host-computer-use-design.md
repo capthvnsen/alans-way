@@ -97,7 +97,7 @@ Because Codex publishes no per-task numbers and its app loop cannot be
 scripted here, there is no head-to-head run. The comparison below is per
 step, against what is published.
 
-| Per step | Codex (published) | Alan's Way after this change (measured) |
+| Per step | Codex (published) | Open Alan after this change (measured) |
 |---|---|---|
 | Observation | Screenshot per step in the API loop, ~1.5k tokens at 1440x900; app loop unknown | Element tree, ~560 tokens for the two-window fixture; screenshot only on request |
 | Targeting | Pixels (API); app unknown | Element refs that survive unrelated changes; pixels as fallback |

@@ -2,9 +2,7 @@
 
 This guide installs **Alan’s Workspace** on macOS or Windows and connects it to a Hermes agent on your own server.
 
-The app’s package and installer names are still `alans-way-localapp` and `OpenAlan-*`; the name in the app is **Alan’s Workspace**.
-
-The product is being renamed to **Open Alan**. Until that lands, the screens and file names in this guide are the ones you will see.
+The product family is **Open Alan**. The desktop component is **Alan’s Workspace**; its package and installer names are `alans-way-localapp` and `OpenAlan-*`.
 
 The source is MIT licensed. The built app includes one GPL-3.0 component, so the app as distributed falls under GPL-3.0; see [licensing](licensing.md).
 
@@ -127,7 +125,7 @@ The Telegram pane is on the left.
 5. Choose the model path the screen offers. If Hermes is already configured, choose **Use the model already on my server** (or **Use the model already set on my server** when none was detected). Otherwise use **Use my Claude subscription** and **Check sign-in**, or paste an Anthropic API key and choose **Save API key**.
 6. If your server already has a Telegram bot token, the wizard shows **Continue with your existing bot**. Choose the Hermes profile when asked, enter or pick the **Telegram bot username**, and choose **Open bot chat**.
 7. Choose **Copy setup prompt**, paste the prompt into that bot’s chat on the left, and send it.
-8. Follow the bot’s replies. The prompt tells it to use the installed Alan’s Way setup skill. Approve only the steps you expect.
+8. Follow the bot’s replies. The prompt tells it to use the installed Open Alan setup skill. Approve only the steps you expect.
 9. Return to the wizard and choose **Done** when the bot reports setup complete.
 
 If you instead choose **Next** on the first screen, the app shows the manual three-step path:

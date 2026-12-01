@@ -140,7 +140,7 @@ test('the bar text is compact, says where Hermes runs, and the tooltip carries t
   assert.equal(describeVersions({ app: '0.21.4', appUpdate: '0.21.5', cache: {} }).hasUpdate, true, 'an app build alone lights the indicator');
 });
 
-const STEPS = [{ id: 'hermes', name: 'Hermes', from: '0.21.6', to: '0.21.7' }, { id: 'plugin', name: 'Alan’s Way plugin', from: '0.21.0', to: '0.21.1' },
+const STEPS = [{ id: 'hermes', name: 'Hermes', from: '0.21.6', to: '0.21.7' }, { id: 'plugin', name: 'Open Alan plugin', from: '0.21.0', to: '0.21.1' },
   { id: 'host', name: 'Browser host', from: '0.21.4', to: '0.21.5' }, { id: 'app', name: 'Alan’s Workspace', from: '0.21.4', to: '0.21.5' }];
 
 test('steps run in order; a failure midway stops the rest and they are reported as skipped', async () => {
@@ -156,7 +156,7 @@ test('steps run in order; a failure midway stops the rest and they are reported 
   assert.ok(seen.includes('done,running,pending,pending'), 'the popover sees each step start');
   assert.equal(seen.at(-1), 'done,failed,skipped,skipped');
   assert.equal(summarizeRun(rows, { gatewayRunning: true }),
-    'Alan’s Way plugin did not update: Plugin update failed: registry unreachable. Updated: Hermes. Not started, still on the old version: Browser host, Alan’s Workspace.');
+    'Open Alan plugin did not update: Plugin update failed: registry unreachable. Updated: Hermes. Not started, still on the old version: Browser host, Alan’s Workspace.');
   assert.match(summarizeRun(rows, { gatewayRunning: false }), /gateway is not running on the server\. Start it there/);
   assert.equal(reportText(rows), 'Update everything stopped at the plugin: Plugin update failed: registry unreachable. Now on Hermes 0.21.7. Not started: browser host, app.');
 });
@@ -377,7 +377,7 @@ test('a step that finished without moving is named as unchanged, never claimed a
   // A catalog install stays on its reviewed pin even when a newer tag exists.
   const rows = await runSteps(STEPS.slice(0, 2), async (step) => ({ ok: true, version: step.id === 'plugin' ? '0.21.0' : '0.21.7' }));
   assert.equal(rows[1].state, 'warn');
-  assert.match(summarizeRun(rows), /Alan’s Way plugin unchanged 0\.21\.0 \(wanted 0\.21\.1\)/);
+  assert.match(summarizeRun(rows), /Open Alan plugin unchanged 0\.21\.0 \(wanted 0\.21\.1\)/);
   assert.match(reportText(rows), /plugin unchanged 0\.21\.0 \(wanted 0\.21\.1\)/);
   assert.match(reportText(rows), /Now on Hermes 0\.21\.7/);
 });
@@ -392,7 +392,7 @@ test('Restart to finish asks first while a bot is mid-task, naming who', () => {
 
 // Alex's log: --plugins exits ok, but the installed 0.7.0 never reaches 0.21.5.
 test('an ok plugin result below its target is a warning in UI, bot report and main log', async () => {
-  const step = { id: 'plugin', name: 'Alan’s Way plugin', from: '0.7.0', to: '0.21.5' };
+  const step = { id: 'plugin', name: 'Open Alan plugin', from: '0.7.0', to: '0.21.5' };
   for (const reason of ['already at catalog pin abc123', 'clone skipped: local changes', 'not an ancestor of v0.21.5', 'blocked while the gateway runs']) {
     const rows = await runSteps([step], async () => ({ ok: true, version: '0.7.0', detail: reason }));
     assert.equal(rows[0].state, 'warn');
@@ -426,7 +426,7 @@ test('a warning continues the remaining steps and retains every per-plugin detai
 
 
 test('the plugin step checks every profile and includes statuses, errors and restart warnings', async () => {
-  const step = { id: 'plugin', name: 'Alan’s Way plugin', from: '0.7.0', to: '0.21.5' };
+  const step = { id: 'plugin', name: 'Open Alan plugin', from: '0.7.0', to: '0.21.5' };
   for (const status of ['current', 'skipped', 'needs_approval', 'blocked', 'failed']) {
     const result = { ok: true, gatewayRestarted: true, plugins: [
       { profile: 'default', name: 'alans-way', before: '0.7.0', after: '0.21.5', status: 'updated' },

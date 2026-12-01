@@ -1,6 +1,6 @@
 # Deploy Alan's Workspace and CU MCP with an existing Hermes instance
 
-This guide covers three of [Alan's Way's four products](../README.md#what-to-install): **Alan's Workspace**, **Alan's CU MCP** (`workspace-mcp`, the Node server that stays in `desktop/`), and **Alan's Plugin for Hermes** from `alans-way-agents`. **Alan's Plugin for Grok Bot** is a separate skill + settings package in that agents repo; Grok Bot cannot load Hermes plugins. Use [remote-agent setup](../desktop/docs/remote-agents.md) for its CU MCP connection and [product boundaries](products.md) for the Grok package and shared config. Both plugins read one persona/voice/proactivity/identity config spec; this deployment guide does not define a second spec.
+This guide covers three of [Open Alan's four products](../README.md#what-to-install): **Alan's Workspace**, **Alan's CU MCP** (`workspace-mcp`, the Node server that stays in `desktop/`), and **Alan's Plugin for Hermes** from `alans-way-agents`. **Alan's Plugin for Grok Bot** is a separate skill + settings package in that agents repo; Grok Bot cannot load Hermes plugins. Use [remote-agent setup](../desktop/docs/remote-agents.md) for its CU MCP connection and [product boundaries](products.md) for the Grok package and shared config. Both plugins read one persona/voice/proactivity/identity config spec; this deployment guide does not define a second spec.
 
 This is a manual setup today, with a stock Hermes gateway and an optional Mac
 profile. It does not require a Hermes fork. Desktop packaging targets Apple
@@ -77,7 +77,7 @@ user-authorized test.
 
 A common failure in hosted bot products: the server reboots, the bot's
 browser comes back without its logins (or doesn't come back at all), and a
-person has to sign in again by hand before the bot can work. Alan's way avoids
+person has to sign in again by hand before the bot can work. Open Alan avoids
 that by design, and nothing here needs a person after a reboot:
 
 - **Every long-running piece is a supervised service.** The agents repo's

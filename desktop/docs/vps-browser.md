@@ -68,7 +68,7 @@ session starts before these units.
 
 ```ini
 [Unit]
-Description=Hermes Alans way managed Chromium
+Description=Hermes Open Alan managed Chromium
 After=network.target
 
 [Service]
@@ -87,7 +87,7 @@ WantedBy=multi-user.target
 
 ```ini
 [Unit]
-Description=Hermes Alans way browser tab broker
+Description=Hermes Open Alan browser tab broker
 After=hermes-alans-way-chromium.service
 Requires=hermes-alans-way-chromium.service
 

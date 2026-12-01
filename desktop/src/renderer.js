@@ -196,7 +196,7 @@ function setChatMenu(open, focus = 'checked') {
   if (open !== was) scheduleLayout();
 }
 // A tab's icon is the site's own favicon (main fetches it and hands over a data: URL, never a page-supplied address), the
-// bundled Alan's Way silhouette when it has none yet or it fails to decode, or a spinner while the first load is running.
+// bundled Open Alan silhouette when it has none yet or it fails to decode, or a spinner while the first load is running.
 const DEFAULT_FAVICON = '../assets/favicon.svg';
 function tabIcon(tab) {
   const icon = element('span', 'tab-icon');
@@ -835,7 +835,7 @@ function renderOnboarding(show) {
     card.append(element('h2', '', 'Give your agent this prompt'));
     const box = element('textarea', 'onboarding-prompt'); box.readOnly = true; box.rows = 7; box.setAttribute('aria-label', 'Setup prompt for your agent');
     command('agent-prompt', { botId: state.selectedBotId, copy: false }).then((text) => { if (typeof text === 'string') box.value = text; });
-    card.append(box, element('p', 'settings-note', 'Paste it into the chat with your Hermes bot on the left. It tells your bot to use the installed Alan’s Way setup skill.'));
+    card.append(box, element('p', 'settings-note', 'Paste it into the chat with your Hermes bot on the left. It tells your bot to use the installed Open Alan setup skill.'));
     const help = button('No Hermes agent yet? Start here ↗', 'link-button', () => command('create-tab', { url: 'https://github.com/NousResearch/hermes-agent' }));
     card.append(help);
     actions.append(button('Back', 'secondary-button', () => go(1)),
@@ -2031,7 +2031,7 @@ function mountAgentSetup(body) {
     summary.textContent = checked ? 'SSH path checked · Hermes setup unverified.' : addresses ? 'Addresses saved · Path not checked.' : state.vpsBrowser?.sshHost ? 'Agent address saved · Add this computer’s address to check the path.' : 'No agent address saved · Start with your bot.';
     if (state.vpsBrowser?.sshHost) summary.append(element('span', 'connection-target', `${state.vpsBrowser.sshHost}${state.macSshHost ? ` → ${state.macSshHost}` : ''}`));
     destinationText.textContent = !bot() ? 'Open a bot in Telegram, then return here to prepare its instructions.'
-      : `Paste in ${botName()}’s Hermes chat: follow openalan.com/agent-prompt to set up the Alan’s Way Plugin, preserving Hermes. Expect approval steps and a report: checks, warnings and unfinished work.`;
+      : `Paste in ${botName()}’s Hermes chat: follow openalan.com/agent-prompt to set up the Open Alan Plugin, preserving Hermes. Expect approval steps and a report: checks, warnings and unfinished work.`;
     continuation.hidden = !bot();
     error.textContent = state.vpsBrowserError || '';
     cloud.textContent = state.cloud?.error || (state.cloud?.step === 'done' ? 'Cloud wizard completed. Use the path check to check the saved SSH route.' : state.cloud?.step ? 'Cloud setup is in progress. Continue in the setup wizard.' : 'The setup wizard also supports cloud setup and your own server.');
