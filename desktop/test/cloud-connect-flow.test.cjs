@@ -20,7 +20,7 @@ const connectSource = source.slice(start, end);
 
 const changedHost = process.env.HERMES_WORKSPACE_REQUIRE_TAILNET === '1' ? require('./tailnet-fixture.cjs').otherIp : 'new.invalid';
 
-function fixture({ diy = true, resume = false, step = 'connect', failure, probe, realBrokerSetup = false, broker = false, model = null, tokenedProfiles = [],
+function fixture({ diy = true, resume = false, step = 'connect', failure, probe, realBrokerSetup = false, broker = false, model = null, tokenedProfiles = [], hostedError = '',
   inventory = tokenedProfiles.map(name => name === '*' ? '/fixture/.hermes/.env' : `/fixture/.hermes/profiles/${name}/.env`).join('\n') } = {}) {
   const peerIp = realBrokerSetup ? fixtureTailnet : '192.0.2.7';
   const host = realBrokerSetup ? `agent@${peerIp}` : diy ? `user@${fixtureTailnet}` : `root@${peerIp}`;
@@ -40,8 +40,8 @@ function fixture({ diy = true, resume = false, step = 'connect', failure, probe,
   const savedSteps = [];
   const broadcasts = [];
   const commandSource = source.slice(source.indexOf('  const runCommand = async'), source.indexOf('\n  // Failed actions'));
-  const run = vm.runInNewContext(`${connectSource}\n${commandSource}\nrunCommand;`, {
-    prefs, isSshTarget, nextCloudStep, setCloudStep,
+  const context = {
+    prefs, isSshTarget, nextCloudStep, setCloudStep, cloudError: hostedError,
     modelAuthChild: null, modelAuthGeneration: 0, modelAuthInvalidatedGeneration: 0, modelAuthInvalidDetail: '',
     trustSender() {}, getState: () => ({ step: prefs.cloud?.step }),
     broadcastNow: () => broadcasts.push(prefs.cloud?.step),
@@ -96,9 +96,10 @@ function fixture({ diy = true, resume = false, step = 'connect', failure, probe,
       return { ok: failure !== 'path', detail: 'fixture return-path failure' };
     },
     savePreferences: () => savedSteps.push(prefs.cloud.step),
-  });
+  };
+  const run = vm.runInNewContext(`${connectSource}\n${commandSource}\nrunCommand;`, context);
   const requestConnect = (target = diy && !resume ? host : '') => run(null, 'cloud-connect', { host: target });
-  return { prefs, calls, commands, savedSteps, broadcasts, requestConnect,
+  return { prefs, calls, commands, savedSteps, broadcasts, requestConnect, cloudError: () => context.cloudError,
     command: (name, value) => run(null, name, value),
     connect: async () => {
       const result = await requestConnect();
@@ -168,6 +169,22 @@ test('the shared command boundary publishes partial state even when Connect reje
   const f = fixture({ failure: 'throw' });
   await assert.rejects(f.connect(), /fixture connection failure/);
   assert.deepEqual(f.broadcasts, ['connect']);
+});
+
+
+test('a successful DIY connection clears a stale hosted provisioning error', async () => {
+  const f = fixture({ hostedError: 'Hosted setup failed before it was abandoned.' });
+  const result = await f.connect();
+  assert.equal(result.ok, true);
+  assert.equal(result.stage, 'done');
+  assert.equal(f.cloudError(), '');
+});
+
+test('in-progress and failed DIY connections preserve the hosted provisioning error', async () => {
+  const f = fixture({ hostedError: 'Hosted setup failed before it was abandoned.', failure: 'ssh' });
+  const result = await f.connect();
+  assert.equal(result.ok, false);
+  assert.equal(f.cloudError(), 'Hosted setup failed before it was abandoned.');
 });
 
 test('DIY inventories bot presence without reading token values', async () => {

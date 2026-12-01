@@ -2186,6 +2186,7 @@ async function cloudConnectOnce(diyHost, pending) {
     const model = await cloudKeepServerModel();
     if (!current() || model.cancelled) return cancelled;
     if (cloud.model === 'existing') delete cloud.model;
+    cloudError = '';
     savePreferences();
     return { stage: 'done', ok: true, existingModel: model.existingModel, detail: `Connected to ${sshHost}. ${model.detail}` };
   }
