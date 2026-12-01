@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createDownloadStore, isPdf, decideAutoOpen, insideDownloads, AUTO_OPEN_LIMIT, MAX_DOWNLOADS } = require('../src/download-store.cjs');
+const path = require('node:path');
+const { createDownloadStore, pickDownloadPath, isPdf, decideAutoOpen, insideDownloads, AUTO_OPEN_LIMIT, MAX_DOWNLOADS } = require('../src/download-store.cjs');
 
 function fakeItem(fields = {}) {
   const listeners = {};
@@ -39,6 +40,23 @@ function fixture(initial = [], files = { '/tmp/report.pdf': true }, confirmOpen,
     get saved() { return saved; }, get notices() { return notices; },
     start(fields) { const item = fakeItem(fields); (session.handlers['will-download'] || []).forEach(fn => fn({}, item)); return item; } };
 }
+
+test('download path naming treats reserved names as taken until release', () => {
+  const dir = path.join(path.sep, 'downloads');
+  const first = path.join(dir, 'report.pdf');
+  const second = path.join(dir, 'report (1).pdf');
+  const reserved = new Set(), files = new Set();
+  const taken = target => reserved.has(target) || files.has(target);
+  assert.equal(pickDownloadPath(dir, 'report.pdf', taken), first);
+  reserved.add(first);
+  assert.equal(pickDownloadPath(dir, 'report.pdf', taken), second);
+  reserved.add(second);
+  reserved.delete(first);
+  assert.equal(pickDownloadPath(dir, 'report.pdf', taken), first, 'a released name is free while no file exists');
+  files.add(first);
+  reserved.delete(second);
+  assert.equal(pickDownloadPath(dir, 'report.pdf', taken), second, 'an existing file keeps the released base name taken');
+});
 
 test('a new download is recorded with filename, source host and progress state', () => {
   const f = fixture();

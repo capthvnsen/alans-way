@@ -19,7 +19,7 @@ const crypto = require('node:crypto');
 const { spawn, execFileSync } = require('node:child_process');
 const { pageReadFailure, readCapped, normalizeUrl, agentPageUrl, agentHostBarrier, faviconTarget, faviconQueue, redactTabForBot, continuedOnVm, cdpMethodError, parseRemoteUrl, isSshTarget, normalizeHost, requireActor: requireActorCore, requireAgentRead, requireAgentClaim, takeoverDelay, reviewedHandoff, isAuthorized, sanitizeBots, errorMessage, TAB_UNRESPONSIVE_MESSAGE, requireResponsiveTab, clearUnresponsiveTab, followVmRemoteUrl, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, cdpChallengeSafe } = require('./core.cjs');
 const { createAvatarStore, AVATAR_SCHEME } = require('./avatar-store.cjs');
-const { sameOriginWindow, queueWithDeadline, resolveChatSurface, usableSurfaces, surfaceForBot, inboxRow, canvasStripTabs, keepBots, writePrivateJson, normalizePreferences, coalesce, createSaver, createRetry, hostAllowed, fileUrlMatches, linuxTrayUsable, pollTier, watchChange, tailscaleSshHost, tailscaleSshHostAsync, createPointerFeed } = require('./shell-support.cjs');
+const { sameOriginWindow, queueWithDeadline, resolveChatSurface, usableSurfaces, surfaceForBot, inboxRow, canvasStripTabs, keepBots, writePrivateJson, normalizePreferences, coalesce, createSaver, createRetry, hostAllowed, fileUrlMatches, linuxTrayUsable, pollTier, watchChange, tailscaleSshHost, tailscaleSshHostAsync, createPointerFeed, createFeaturePoller } = require('./shell-support.cjs');
 const { buildAgentPrompt } = require('./agent-prompt.cjs');
 const { shouldOnboard, pinOnboarding, cloudStep, nextCloudStep, setCloudStep } = require('./onboarding.cjs');
 const { ONBOARDING_SETUP_GUIDE_URL } = require('./onboarding-copy.cjs');
@@ -65,7 +65,7 @@ const { createSignInGate } = require('./sign-in-gate.cjs');
 const { restorePlan, loadPending, savedUrl } = require('./lazy-tabs.cjs');
 const { brokerTarget, createVpsBrowser, backoffDelay, toCdpCookie, toElectronCookies, isTailnetHost, resolveSshHostname, createMirrorPusher, prepareMirrorTabs, settleWithin, checkScriptPath } = require('./vps-browser.cjs');
 const { createBrowserSessionStore } = require('./browser-session.cjs');
-const { createDownloadStore } = require('./download-store.cjs');
+const { createDownloadStore, pickDownloadPath } = require('./download-store.cjs');
 const { pdfFile, pdfUrlTitle } = require('./local-pdf.cjs');
 const recorder = require('./recorder.cjs');
 
@@ -197,7 +197,7 @@ const tabs = new Map();
 vaultLock.setPeers(() => tabs.values());
 const vpsTabs = new Map();
 const recentLinkTabs = new Map();
-let vpsBrowserStatus = 'unconfigured', vpsBrowserError = '', vpsRefreshBusy = false, vpsFailures = 0, vpsTimer, vpsMirrorTimer, vpsMirrorDebounce;
+let vpsBrowserStatus = 'unconfigured', vpsBrowserError = '', vpsRefreshBusy = false, vpsFailures = 0, vpsPoller, vpsMirrorPoller, vpsMirrorDebounce;
 let waitingVpsTabs = new Set();
 const vpsBrowser = createVpsBrowser({ getConfig: () => prefs?.vpsBrowser });
 const configuredSessions = new WeakSet();
@@ -297,7 +297,10 @@ const prefsSaver = createSaver({
   },
   onError: (error) => logError('preferences', error),
 });
-function savePreferences() { prefsSaver.flush(); }
+function savePreferences() {
+  const result = prefsSaver.flush();
+  if (result === 'written' || result === 'unchanged') syncVpsPolling();
+}
 function savePreferencesSoon() { prefsSaver.schedule(); }
 // Delivery must not start, or a restart be offered, before its record is durable.
 function saveUpdateReport() {
@@ -372,7 +375,7 @@ async function refreshVpsTabs() {
     vpsBrowserStatus = 'connected'; vpsBrowserError = ''; vpsFailures = 0;
   }
   catch (error) { vpsBrowserStatus = 'disconnected'; vpsBrowserError = /^Invalid VPS browser/.test(error.message) ? error.message : ''; vpsFailures++; }
-  finally { vpsRefreshBusy = false; broadcast(); }
+  finally { vpsRefreshBusy = false; syncVpsPolling(); broadcast(); }
 }
 // Agent-controlled Mac tabs are mirrored to the VM (URL, scroll, text drafts,
 // the page's cookies) so a failover can continue them signed in. Password
@@ -444,6 +447,11 @@ function scheduleVpsMirror() {
   clearTimeout(vpsMirrorDebounce);
   vpsMirrorDebounce = setTimeout(pushVpsMirror, 1500);
   vpsMirrorDebounce.unref();
+}
+
+function syncVpsPolling() {
+  vpsPoller?.sync();
+  vpsMirrorPoller?.sync();
 }
 const nameForBot = (id) => prefs?.bots.find((bot) => bot.id === id)?.name || '';
 const isOverseer = (botId) => Array.isArray(prefs?.overseerBots) && prefs.overseerBots.includes(botId);
@@ -565,6 +573,7 @@ function persistSettingsPreferences(next) {
   }
   prefs = next;
   prefsSaver.seed(prefs);
+  syncVpsPolling();
 }
 function settingsWriteReceipt(entry) {
   if (entry.record?.status === 'failed') return { settingsWrite: { status: 'failed', detail: entry.record.detail || '' }, state: getState() };
@@ -1000,23 +1009,31 @@ function configureContents(contents, isTelegram = false) {
   downloadStore.install(session, isTelegram ? 'telegram' : 'browser');
   if (!isTelegram) session.on('will-download', (_event, item, source) => { try { trackAgentDownload(item, source); } catch {} });
 }
+const agentDownloadPaths = new Set();
 // A download an agent tab starts has no human to pick a save location, so it
 // saves straight into Downloads and the next action reply reports the finished
 // file (name, path, state), so the agent never has to guess or re-click.
 function trackAgentDownload(item, source) {
   const tab = [...tabs.values()].find(t => t.view.webContents === source);
   if (!tab || tab.controller !== 'agent') return;
-  const dir = app.getPath('downloads'), name = path.basename(String(item.getFilename() || 'download')) || 'download';
-  const ext = path.extname(name), stem = path.basename(name, ext);
-  let target = path.join(dir, name);
-  for (let n = 1; fs.existsSync(target); n++) target = path.join(dir, `${stem} (${n})${ext}`);
-  item.setSavePath(target);
+  const dir = app.getPath('downloads');
+  const target = pickDownloadPath(dir, item.getFilename(), candidate => agentDownloadPaths.has(candidate) || fs.existsSync(candidate));
+  agentDownloadPaths.add(target);
+  try { item.setSavePath(target); } catch (error) { agentDownloadPaths.delete(target); throw error; }
   const record = { name: path.basename(target), path: target, state: 'progressing' };
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    agentDownloadPaths.delete(target);
+  };
   record.done = new Promise((resolve) => item.once('done', (_event, state) => {
+    release();
     record.state = state;
     record.bytes = item.getReceivedBytes();
     resolve();
   }));
+  item.once('destroyed', release);
   (tab.downloads ||= []).push(record);
 }
 const DOWNLOAD_WAIT_MS = 5000;
@@ -4167,20 +4184,23 @@ function createWindow() {
     }
   }, 30000).unref();
   syncCaptchaWatch();
-  const vpsTick = async () => {
-    const configured = Boolean(prefs?.vpsBrowser?.brokerSshHost || prefs?.vpsBrowser?.sshHost);
-    if (configured) await refreshVpsTabs();
-    const baseDelay = configured ? backoffDelay(vpsFailures) : 30000;
-    const delay = configured && !windowVisible() && !waitingVpsTabs.size ? Math.max(10000, baseDelay) : baseDelay;
-    vpsTimer = setTimeout(vpsTick, delay);
-    vpsTimer.unref();
-  };
-  vpsTick();
-  vpsMirrorTimer = setInterval(() => {
-    if (!(prefs?.vpsBrowser?.brokerSshHost || prefs?.vpsBrowser?.sshHost) || vpsBrowserStatus !== 'connected') return;
-    pushVpsMirror();
-  }, 10000);
-  vpsMirrorTimer.unref();
+  const vpsConfigured = () => Boolean(prefs?.vpsBrowser?.brokerSshHost || prefs?.vpsBrowser?.sshHost);
+  vpsPoller = createFeaturePoller({
+    configured: vpsConfigured,
+    run: refreshVpsTabs,
+    delay: () => {
+      const baseDelay = backoffDelay(vpsFailures);
+      return !windowVisible() && !waitingVpsTabs.size ? Math.max(10000, baseDelay) : baseDelay;
+    },
+  });
+  vpsPoller.sync();
+  vpsMirrorPoller = createFeaturePoller({
+    configured: () => vpsConfigured() && vpsBrowserStatus === 'connected',
+    run: pushVpsMirror,
+    delay: 10000,
+    immediate: false,
+  });
+  vpsMirrorPoller.sync();
 }
 // ── Native Hermes chat: hub construction + persisted connection ─────────────
 // Secrets (refresh token, loopback token) are stored only when safeStorage can
@@ -4432,7 +4452,7 @@ else {
     },
     quit: () => app.quit(),
     exit: code => app.exit(code),
-    teardown: () => { isQuitting = true; killTrackedChildren(); sshForward.stop(); hostComputer?.close(); try { clearTimeout(modelAuthChild?.timeout); modelAuthChild?.child.kill(); } catch {} pointerFeed?.stop(); clearTimeout(activityTimer); clearInterval(idleTimer); clearInterval(captchaTimer); clearTimeout(onlineTimer); clearTimeout(vpsTimer); clearInterval(vpsMirrorTimer); clearTimeout(vpsMirrorDebounce); prefsSaver.flush(); nativeChat?.flush(); tray?.destroy(); apiServer?.close(); },
+    teardown: () => { isQuitting = true; killTrackedChildren(); sshForward.stop(); hostComputer?.close(); try { clearTimeout(modelAuthChild?.timeout); modelAuthChild?.child.kill(); } catch {} pointerFeed?.stop(); clearTimeout(activityTimer); clearInterval(idleTimer); clearInterval(captchaTimer); clearTimeout(onlineTimer); vpsPoller?.stop(); vpsMirrorPoller?.stop(); clearTimeout(vpsMirrorDebounce); prefsSaver.flush(); nativeChat?.flush(); tray?.destroy(); apiServer?.close(); },
     onSaveError: error => logError('browser-save', error),
     onTeardownError: error => logError('quit-teardown', error),
   });

@@ -9,6 +9,19 @@ const source = path.join(__dirname, '..', 'scripts', 'win-computer.cs');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+function moveWindow(pid, x, y, width, height) {
+  const script = `
+Add-Type -Namespace Win32 -Name WindowMove -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern bool MoveWindow(System.IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
+'@
+$process = Get-Process -Id ${pid}
+if (-not [Win32.WindowMove]::MoveWindow($process.MainWindowHandle, ${x}, ${y}, ${width}, ${height}, $true)) { exit 4 }
+`;
+  const moved = spawnSync('powershell.exe', ['-NoProfile', '-Command', script], { encoding: 'utf8' });
+  assert.equal(moved.status, 0, moved.stdout + moved.stderr);
+}
+
 test('the Windows computer helper only runs on Windows', async () => {
   if (process.platform === 'win32') return;
   await assert.rejects(win.service.apps(), /only runs on Windows/);
@@ -48,6 +61,33 @@ test('the Windows driver speaks the shared desktop protocol', () => {
   assert.ok(cs.includes('"c" + book.Next'), 'refs use the c<N> scheme');
   assert.ok(!cs.includes('"c" + (i + 1)') && !cs.includes('"c" + (index + 1)'), 'refs are not positions in the tree');
   assert.ok(!/\$"/.test(cs) && !cs.includes('?.') && !cs.includes('nameof(') && !cs.includes('=>'), 'the in-box csc only speaks C# 5');
+});
+
+test('the Windows driver hit-tests coordinate clicks live and validates their supplied generation', () => {
+  const cs = fs.readFileSync(source, 'utf8');
+  const hit = cs.slice(cs.indexOf('static Found HitAtPoint'), cs.indexOf('static bool Invoke'));
+  assert.ok(!hit.includes('Cached('), 'a coordinate click never prefers a cached rectangle');
+  assert.match(hit, /AutomationElement\.FromPoint/);
+  const act = cs.slice(cs.indexOf('static Dictionary<string, object> CmdAct'), cs.indexOf('static Dictionary<string, object> CmdMenu'));
+  assert.match(act, /needsPoint/);
+  assert.match(act, /Has\(step, "x"\) && Has\(step, "y"\)[\s\S]*?needsPoint = true/);
+  assert.match(act, /EnsureRefs\(pid, \(int\)\(double\)req\["generation"\], refs, needsPoint\)/);
+  const ensure = cs.slice(cs.indexOf('static void EnsureRefs('), cs.indexOf('static Found RefOf('));
+  assert.match(ensure, /requireGeneration && snap\.Generation != generation/);
+  assert.match(ensure, /"stale_ref", "stale_ref: The app changed since your snapshot\. Take a fresh snapshot\."/);
+});
+
+test('the Windows driver stops input when PostMessage refuses delivery', () => {
+  const cs = fs.readFileSync(source, 'utf8');
+  assert.match(cs, /static void RequirePosted\(/);
+  assert.match(cs, /if \(!sent\) throw Err\(/, 'the first refusal throws before later input');
+  assert.match(cs, /The window closed or refused input\. Take a fresh snapshot\./);
+  const mouse = cs.slice(cs.indexOf('static Dictionary<string, object> StepMouse'), cs.indexOf('static bool VirtualKey'));
+  const key = cs.slice(cs.indexOf('static Dictionary<string, object> StepKey'), cs.indexOf('static bool IsMenuHost'));
+  for (const [name, body] of [['mouse', mouse], ['key', key]]) {
+    assert.equal((body.match(/PostMessage\(/g) || []).length, (body.match(/RequirePosted\(/g) || []).length, `${name} checks every PostMessage result`);
+    assert.ok(!/(^|[;\s])PostMessage\(/.test(body), `${name} never ignores PostMessage`);
+  }
 });
 
 test('the Windows driver keeps results when the post-step walk fails, sees UIA focus, and sends shift+letter', () => {
@@ -188,6 +228,19 @@ test('the Windows helper compiles and drives notepad', async (t) => {
   assert.equal(typeof first.name, 'string');
   await assert.rejects(win.service.action('bot', notepad.pid, { action: 'press', ref: 'c9999', generation: snapshot.generation }), /stale_ref|Unknown ref/);
   await assert.rejects(win.service.action('bot', notepad.pid, { action: 'press', ref: 'c1', generation: snapshot.generation + 1 }), /stale_ref/);
+  await assert.rejects(win.service.action('bot', notepad.pid, {
+    action: 'click', x: Math.floor(first.x + first.width / 2), y: Math.floor(first.y + first.height / 2), generation: snapshot.generation + 1,
+  }), /stale_ref/);
+  const menu = snapshot.elements.find((element) => element.role === 'MenuItem');
+  if (menu) {
+    const before = await win.service.screenshot(notepad.pid, 320);
+    moveWindow(notepad.pid, Math.round(before.windowX + before.windowWidth + 40), Math.round(before.windowY), Math.round(before.windowWidth), Math.round(before.windowHeight));
+    await sleep(250);
+    await assert.rejects(win.service.action('bot', notepad.pid, {
+      action: 'click', x: Math.floor(menu.x + menu.width / 2), y: Math.floor(menu.y + menu.height / 2),
+    }), /No control at that point/);
+    moveWindow(notepad.pid, Math.round(before.windowX), Math.round(before.windowY), Math.round(before.windowWidth), Math.round(before.windowHeight));
+  }
   const edit = snapshot.elements.find((element) => element.role === 'Edit' || element.role === 'Document');
   if (edit) {
     try {

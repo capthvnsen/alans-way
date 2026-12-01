@@ -27,6 +27,14 @@ function insideDownloads(file, dir, realpath) {
   } catch { return false; }
 }
 
+function pickDownloadPath(dir, filename, isTaken) {
+  const name = path.basename(String(filename || 'download')) || 'download';
+  const ext = path.extname(name), stem = path.basename(name, ext);
+  let target = path.join(dir, name);
+  for (let n = 1; isTaken(target); n++) target = path.join(dir, `${stem} (${n})${ext}`);
+  return target;
+}
+
 // A dump of PDFs must not keep grabbing focus: only the first tab of a
 // burst activates, and past a few per minute the files wait in the list.
 const AUTO_OPEN_LIMIT = 5, AUTO_OPEN_WINDOW_MS = 60_000, AUTO_OPEN_BURST_MS = 5_000;
@@ -173,4 +181,4 @@ function createDownloadStore({ getPreferences, savePreferences, onChanged = () =
   }
   return { install, list: () => records().map(describe), open, showInFolder, pause, cancel, clear, openFolder };
 }
-module.exports = { createDownloadStore, isPdf, insideDownloads, decideAutoOpen, AUTO_OPEN_LIMIT, MAX_DOWNLOADS };
+module.exports = { createDownloadStore, pickDownloadPath, isPdf, insideDownloads, decideAutoOpen, AUTO_OPEN_LIMIT, MAX_DOWNLOADS };

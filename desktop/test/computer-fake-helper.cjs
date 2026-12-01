@@ -1,5 +1,5 @@
 // A stand-in for the platform helpers: speaks protocol v2 over stdio.
-// Behaviour is steered by env FAKE_MODE: ok | crash-on-serve | hang | die-after-init | crash-mid-act | shot-elsewhere.
+// Behaviour is steered by env FAKE_MODE: ok | crash-on-serve | hang | hang-init | die-after-init | crash-mid-act | shot-elsewhere.
 const readline = require('node:readline');
 const mode = process.env.FAKE_MODE || 'ok';
 const command = process.argv[2];
@@ -8,6 +8,7 @@ let misses = 0;
 const reply = (value) => process.stdout.write(JSON.stringify(value) + '\n');
 const handle = (request) => {
   if (request.policy) policy = request.policy;
+  if (mode === 'hang-init' && command === 'serve') return;
   if (request.cmd === 'init') return reply({ id: request.id, ok: true, protocol: 2, ...(mode === 'old-helper' ? {} : { windowBinding: true }), pid: process.pid });
   if (mode === 'hang') return;
   if ((mode === 'busy-once-act' && misses++ < 1 || mode === 'always-busy-act') && request.cmd === 'act') return reply({ id: request.id, ok: false, code: 'in_front', error: 'You are using that app right now.' });

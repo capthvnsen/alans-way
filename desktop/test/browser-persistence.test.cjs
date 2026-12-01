@@ -111,6 +111,49 @@ test('a popup opened while a bot controls a user tab is attributed to that bot t
   assert.equal(created.controller, 'agent');
 });
 
+test('same-name agent downloads reserve distinct paths until each download ends', () => {
+  const { EventEmitter } = require('node:events');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'agent-downloads-'));
+  try {
+    const source = {};
+    const agent = { controller: 'agent', view: { webContents: source } };
+    const context = vm.createContext({
+      tabs: new Map([['agent', agent]]), app: { getPath: () => dir }, fs, path,
+      pickDownloadPath: require('../src/download-store.cjs').pickDownloadPath,
+    });
+    vm.runInContext(section('const agentDownloadPaths = new Set();', 'const DOWNLOAD_WAIT_MS'), context);
+    const download = () => {
+      const item = new EventEmitter();
+      item.getFilename = () => 'report.pdf';
+      item.getReceivedBytes = () => 0;
+      item.setSavePath = target => { item.savePath = target; };
+      return item;
+    };
+    const first = download(), second = download();
+    context.trackAgentDownload(first, source);
+    context.trackAgentDownload(second, source);
+    const base = path.join(dir, 'report.pdf');
+    const copy = path.join(dir, 'report (1).pdf');
+    assert.equal(first.savePath, base);
+    assert.equal(second.savePath, copy);
+    first.emit('done', {}, 'completed');
+    const third = download();
+    context.trackAgentDownload(third, source);
+    assert.equal(third.savePath, base, 'completion releases the base name while no file exists');
+    third.emit('done', {}, 'completed');
+    fs.writeFileSync(base, 'finished');
+    const fourth = download();
+    context.trackAgentDownload(fourth, source);
+    assert.equal(fourth.savePath, path.join(dir, 'report (2).pdf'), 'an existing file and a live reservation are both taken');
+    fourth.emit('destroyed');
+    const fifth = download();
+    context.trackAgentDownload(fifth, source);
+    assert.equal(fifth.savePath, fourth.savePath, 'destroying the item releases its reservation');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('a task handed back from the remote browser does not become a restorable user tab', async () => {
   let created;
   const context = vm.createContext({ boundedJs: require('../src/agent-input.cjs').boundedJs, vaultLock: { isLocked: () => false }, tabs: new Map(), vpsTabs: new Map([['remote-task', { id: 'remote-task', botId: 'bot-a' }]]),
@@ -288,7 +331,7 @@ test('the production quit wiring keeps teardown after window close and overrides
     killTrackedChildren: () => events.push('children'),
     sshForward: { stop: () => events.push('tunnel') }, hostComputer: { close: () => events.push('host') }, prefsSaver: { flush: () => events.push('prefs-flush') },
     modelAuthChild: null, nativeChat: null, tray: null, apiServer: null, clearInterval() {}, clearTimeout() {},
-    pointerFeed: null, onlineTimer: 0, activityTimer: 0, idleTimer: 0, captchaTimer: 0, vpsTimer: 0, vpsMirrorTimer: 0, vpsMirrorDebounce: 0,
+    pointerFeed: null, onlineTimer: 0, activityTimer: 0, idleTimer: 0, captchaTimer: 0, vpsMirrorDebounce: 0, vpsPoller: { stop: () => events.push('vps-poll-stop') }, vpsMirrorPoller: { stop: () => events.push('vps-mirror-stop') },
   });
   const allClosed = source.match(/  app\.on\('window-all-closed'.*\n/);
   assert.ok(allClosed, 'the window-all-closed handler is present');
@@ -314,7 +357,7 @@ test('the production quit wiring keeps teardown after window close and overrides
   listeners['window-all-closed']();
   assert.deepEqual(events, ['prevent', 'preferences', 'session', 'window-close', 'quit']);
   listeners['will-quit']();
-  assert.deepEqual(events, ['prevent', 'preferences', 'session', 'window-close', 'quit', 'children', 'tunnel', 'host', 'prefs-flush']);
+  assert.deepEqual(events, ['prevent', 'preferences', 'session', 'window-close', 'quit', 'children', 'tunnel', 'host', 'vps-poll-stop', 'vps-mirror-stop', 'prefs-flush']);
   assert.equal(context.isQuitting, true);
 });
 
