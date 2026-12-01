@@ -40,6 +40,7 @@ function writeFileAtomic(file, data) {
 function createAvatarStore({ root, nativeImage, dialog, getWindow, getPreferences, fileRoot = '' }) {
   const avatarDir = fileRoot ? path.join(fileRoot, 'avatars') : '';
   const verifiedFiles = new Set();
+  const storedRefs = new Map();
   let builtins;
   function library() {
     if (!builtins) {
@@ -88,11 +89,14 @@ function createAvatarStore({ root, nativeImage, dialog, getWindow, getPreference
     return `${AVATAR_FILE_PREFIX}${name}`;
   }
   function externalizeDataUrl(dataUrl, required = false) {
+    // Telegram re-sends the same avatars on every catalog poll; skip the decode and hash for ones already stored.
+    const known = storedRefs.get(dataUrl);
+    if (known) return known;
     const image = parseImageDataUrl(dataUrl);
     if (!image) return dataUrl;
     let stored = '';
     try { stored = storeDataUrl(dataUrl, image); } catch {}
-    if (stored) return stored;
+    if (stored) { if (storedRefs.size > 500) storedRefs.clear(); storedRefs.set(dataUrl, stored); return stored; }
     if (required) throw new Error('The avatar image could not be stored. Check that app data is writable.');
     return dataUrl;
   }
