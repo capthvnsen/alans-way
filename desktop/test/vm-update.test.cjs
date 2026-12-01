@@ -286,6 +286,16 @@ test('the retry banner shows while a saved VM lags the app or failed, and clears
   assert.equal(vmRetryState('0.3.2', { agent: { version: '0.4.0' } }, targets).show, false);
 });
 
+test('the retry banner compares a nightly app by its stable base version', () => {
+  const targets = [{ id: 'agent' }];
+  const nightly = '0.21.16-nightly.20261201';
+  assert.equal(vmRetryState(nightly, { agent: { version: '0.21.15' } }, targets).show, true);
+  assert.equal(vmRetryState(nightly, { agent: { version: '0.21.16' } }, targets).show, false);
+  assert.equal(vmRetryState(nightly, { agent: { version: '0.21.17' } }, targets).show, false);
+  assert.equal(vmRetryState('0.21.15', { agent: { version: '0.21.14' } }, targets).show, true);
+  assert.equal(vmRetryState('0.21.15', { agent: { version: '0.21.16' } }, targets).show, false);
+});
+
 test('the retry banner ignores a VM whose address was removed', () => {
   const stale = { agent: { version: '0.3.1', failed: 'disk full' } };
   assert.equal(vmRetryState('0.3.2', stale, []).show, false);
