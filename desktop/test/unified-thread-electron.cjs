@@ -34,6 +34,12 @@ const until = async (read, why, ms = 20000) => {
   const telegram = mock.sessions.get('telegram_e3455601');
   const botChat = mock.sessions.get('local-0b07c4a7');
   assert.ok(telegram && botChat, 'mock has one Telegram candidate and Bot Chat');
+  const otherTelegram = {
+    ...telegram.meta,
+    id: 'telegram_other002', title: 'tg other', message_count: 1,
+    started_at: telegram.meta.started_at - 40, last_active: telegram.meta.last_active - 40, preview: 'other telegram choice',
+  };
+  mock.sessions.set(otherTelegram.id, { meta: otherTelegram, rows: [row(otherTelegram.id, 21, 'user', 'other telegram choice', 1500)] });
   telegram.rows.splice(0, telegram.rows.length,
     row(telegram.meta.id, 11, 'user', 'telegram fixture first', 1000),
     row(telegram.meta.id, 13, 'assistant', 'telegram fixture last', 3000));
@@ -63,11 +69,30 @@ const until = async (read, why, ms = 20000) => {
     assert.equal(await visible('#telegram-slot'), true, 'a configured Hermes connection alone does not change the pane');
     assert.equal(await visible('#unified-pane'), false);
 
-    await run(`workspace.command('settings', { unifiedThread: true })`);
+    await run(`showSettings(); document.getElementById('settings-category-general').click()`);
+    await until(() => run(`!!document.getElementById('settings-unified-thread')`), 'unified settings switch');
+    assert.equal(await run(`document.getElementById('settings-unified-thread').getAttribute('aria-checked')`), 'false');
+    assert.equal(await run(`document.querySelector('#settings-unified-thread').parentElement.parentElement.textContent.includes('Show Telegram, Hermes Desktop and native chat messages together.')`), true, 'switch keeps its one-line description');
+    await run(`document.getElementById('settings-unified-thread').click()`);
+    await until(async () => (await workspace()).unifiedThread === true, 'unified preference saved');
     await until(async () => (await workspace()).chatTarget === 'unified', 'unified target');
+    await until(() => run(`document.getElementById('settings-unified-thread')?.getAttribute('aria-checked') === 'true'`), 'switch reflects the saved preference');
+    await run(`document.getElementById('modal-close').click()`);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(profile, 'preferences.json'), 'utf8')).unifiedThread, true, 'the settings switch persists through the tracked settings write');
+
     await until(async () => (await unified())?.lanes?.['hermes-desktop']?.health === 'live', 'unified Hermes lane live');
     await until(() => visible('#unified-pane .uc-composer'), 'unified composer');
     assert.equal(await visible('#telegram-slot'), false, 'Telegram view is hidden while unified is shown');
+
+    await until(() => visible('#unified-pane .uc-bind'), 'Telegram session picker');
+    const choices = await run(`[...document.querySelectorAll('#unified-pane .uc-bind-option')].map(item => ({ id: item.dataset.sessionId, text: item.textContent }))`);
+    assert.deepEqual(choices.map((choice) => choice.id), [telegram.meta.id, otherTelegram.id]);
+    assert.match(choices[0].text, /tg fake/);
+    assert.match(choices[1].text, /tg other/);
+    assert.equal((await rows()).some((item) => item.lane === 'telegram'), false, 'several candidates do not guess a Telegram lane');
+    assert.equal((await unified()).telegramBound, false);
+    await run(`document.querySelector('#unified-pane .uc-bind-option[data-session-id="${telegram.meta.id}"]').click()`);
+    await until(async () => (await unified())?.telegramBound === true && (await unified())?.lanes?.telegram?.health === 'live', 'chosen Telegram lane live');
 
     const shown = await until(async () => {
       const list = await rows();
@@ -82,7 +107,16 @@ const until = async (read, why, ms = 20000) => {
     assert.equal(state.lanes.telegram.reason, 'Sending via Telegram comes later.');
     assert.equal(JSON.stringify(state).includes(KEY), false, 'the projected state never carries the API key');
 
-    await until(() => JSON.parse(fs.readFileSync(path.join(profile, 'preferences.json'), 'utf8')).unifiedThreads?.['1001']?.telegramSessionId === telegram.meta.id, 'the sole Telegram candidate auto-binds durably');
+    await until(() => JSON.parse(fs.readFileSync(path.join(profile, 'preferences.json'), 'utf8')).unifiedThreads?.['1001']?.telegramSessionId === telegram.meta.id, 'the chosen Telegram candidate binds durably');
+
+    assert.equal(await visible('#unified-pane .uc-bind'), false, 'the picker closes once bound');
+    assert.equal(await visible('#unified-pane .uc-change-telegram'), true, 'a bound lane offers Change');
+    await run(`document.querySelector('#unified-pane .uc-change-telegram').click()`);
+    await until(() => visible('#unified-pane .uc-bind'), 'Change reopens the picker');
+    assert.equal(await run(`document.querySelectorAll('#unified-pane .uc-bind-option').length`), 2);
+    await run(`document.querySelector('#unified-pane .uc-bind-option[data-session-id="${telegram.meta.id}"]').click()`);
+    await until(async () => !(await visible('#unified-pane .uc-bind')), 'picker closes after choosing again');
+    await until(async () => (await unified())?.telegramBound === true, 'still bound after choosing again');
 
     await run(`document.querySelector('#unified-pane .uc-via').click()`);
     await until(() => visible('#unified-pane .uc-via-menu'), 'send-via menu');
@@ -100,11 +134,18 @@ const until = async (read, why, ms = 20000) => {
     await until(async () => (await rows()).some((item) => item.lane === 'hermes-desktop' && item.text.includes(text) && !/Queued|Sending/.test(item.text)), 'sent Hermes row');
     assert.equal(mock.requests.some((request) => request.path === `/api/sessions/${telegram.meta.id}/chat/stream`), false, 'nothing is sent through the Telegram lane');
 
+    mock.sessions.delete(telegram.meta.id);
+    mock.sessions.delete(otherTelegram.id);
+    await run(`unifiedChat.command('telegramBinding', { sessionId: '' })`);
+    await until(async () => (await unified())?.telegramBound === false && (await unified())?.telegramCandidates?.length === 0, 'Telegram binding cleared with no candidates');
+    await until(() => run(`document.querySelector('#unified-pane .uc-bind-empty')?.textContent === 'No Telegram chat found for this server yet.'`), 'zero-candidate line');
+    assert.equal((await rows()).some((item) => item.lane === 'telegram'), false, 'clearing the binding removes Telegram rows');
+
     await run(`workspace.command('settings', { unifiedThread: false })`);
     await until(async () => (await workspace()).chatTarget === 'telegram', 'preference back off');
     assert.equal(await visible('#telegram-slot'), true, 'turning the preference back off restores the Telegram pane');
     assert.equal(await visible('#unified-pane'), false);
-    console.log('PASS: unified thread keeps preference-off behavior, merges both lanes, and sends through Bot Chat.');
+    console.log('PASS: unified thread settings switch, Telegram picker, lane merge, and Bot Chat sending.');
     mock.close();
     quitFixture();
   } catch (error) {

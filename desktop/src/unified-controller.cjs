@@ -12,6 +12,12 @@ const TELEGRAM_REASON = 'Sending via Telegram comes later.';
 const NATIVE_REASON = 'Native chat is not part of this thread yet.';
 const str = (value, max = 200) => typeof value === 'string' ? value.slice(0, max) : '';
 const validSession = (value) => SESSION_ID.test(String(value || ''));
+const publicCandidate = (candidate) => ({
+  id: str(candidate?.id, 128),
+  title: str(candidate?.title, 200) || 'Telegram chat',
+  lastActive: Number(candidate?.lastActive) || 0,
+});
+const publicCandidates = (rows) => (Array.isArray(rows) ? rows : []).map(publicCandidate).filter((candidate) => validSession(candidate.id));
 
 function unifiedKey(sessionId, id) {
   return `hermes:${sessionId}:${id}`;
@@ -101,6 +107,9 @@ function createUnifiedController({
       lanes,
       sendVia,
       streaming: running ? { lane: 'hermes-desktop', text: str(running.text, 100000) } : null,
+      telegramBound: !!entry.telegramSessionId,
+      // null until the server has listed them, so the pane never claims there are none while still loading.
+      telegramCandidates: entry.telegramCandidates,
     };
   }
 
@@ -129,6 +138,7 @@ function createUnifiedController({
         try { candidates = await storeFactory({ client, bindings: {}, pageSize }).candidates(); } catch { candidates = null; }
       }
       if (!current || token !== generation || current.botId !== entry.botId) return;
+      entry.telegramCandidates = candidates ? publicCandidates(candidates.telegram) : null;
       const listed = candidates?.['hermes-desktop'] || [];
       const shared = listed.find((session) => session.title === BOT_CHAT && validSession(session.id));
       const remembered = (nativeChat.getState().sessions || []).find((session) => session.shared && validSession(session.id));
@@ -164,7 +174,7 @@ function createUnifiedController({
     }
     generation++;
     if (timer) { timers.clearInterval(timer); timer = null; }
-    current = { botId, botName: str(botName, 200), shown: true, store: null, botChatId: '', telegramSessionId: '', sendVia: '', preparing: false, prepared: false, running: false };
+    current = { botId, botName: str(botName, 200), shown: true, store: null, botChatId: '', telegramSessionId: '', telegramCandidates: null, sendVia: '', preparing: false, prepared: false, running: false, bindingBusy: false };
     prepare(current, generation).catch(() => {});
   }
 
@@ -188,6 +198,45 @@ function createUnifiedController({
     push();
   }
 
+  async function readTelegramCandidates(entry) {
+    const client = clientFor();
+    if (!client) return { client: null, candidates: [] };
+    const reader = entry.store || storeFactory({ client, bindings: {}, pageSize });
+    const groups = await reader.candidates();
+    return { client, candidates: publicCandidates(groups?.telegram) };
+  }
+
+  async function setTelegramBinding(value) {
+    const entry = current, token = generation;
+    if (!entry) throw new Error('Open a unified chat first.');
+    if (entry.bindingBusy) throw new Error('The Telegram chat binding is already changing.');
+    if (typeof value.sessionId !== 'string') throw new Error('Choose one of the Telegram chats listed.');
+    const requested = value.sessionId;
+    if (requested && !validSession(requested)) throw new Error('Choose one of the Telegram chats listed.');
+    const wanted = str(requested, 128);
+    entry.bindingBusy = true;
+    try {
+      let read;
+      try { read = await readTelegramCandidates(entry); }
+      catch { throw new Error('Telegram chats could not be listed right now.'); }
+      if (!current || token !== generation || current.botId !== entry.botId) throw new Error('Open a unified chat first.');
+      if (wanted) {
+        if (!read.client) throw new Error('Hermes is not connected right now.');
+        if (!read.candidates.some((candidate) => candidate.id === wanted)) throw new Error('Choose one of the Telegram chats listed.');
+      }
+      saveTelegramBinding(entry.botId, wanted);
+      entry.telegramSessionId = wanted;
+      entry.telegramCandidates = read.candidates;
+      entry.store = read.client ? storeFactory({ client: read.client, bindings: { telegramSessionId: wanted }, pageSize }) : null;
+      push();
+      if (entry.store) await entry.store.refresh();
+      if (current === entry && token === generation) push();
+      return { ok: true };
+    } finally {
+      entry.bindingBusy = false;
+    }
+  }
+
   async function send({ lane, text }) {
     if (lane !== 'hermes-desktop') throw new Error(lane === 'telegram' ? TELEGRAM_REASON : 'That lane cannot send yet.');
     const state = project();
@@ -207,6 +256,7 @@ function createUnifiedController({
     if (!current) throw new Error('Open a unified chat first.');
     switch (name) {
       case 'send': return send(value);
+      case 'telegramBinding': return setTelegramBinding(value);
       case 'sendVia': {
         const lane = str(value.lane, 40);
         if (!project()?.lanes[lane]?.sendable) throw new Error(lane === 'telegram' ? TELEGRAM_REASON : 'That lane cannot send yet.');
