@@ -39,12 +39,7 @@ function errorBadge(reason) {
 }
 const SURFACE_OF = { telegram: 'telegram', webapp: 'hermes-desktop', native: 'native' };
 const NATIVE_CHAT_LABEL = window.GatewayList.NATIVE_CHAT_LABEL, NATIVE_CHAT_BETA = window.GatewayList.nativeChatBetaLabel();
-// Gateway logos, each carrying its name for assistive technology where it stands alone.
-const GATEWAY_LOGOS = {
-  telegram: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.6 4.3 3.7 10.8c-.8.3-.8 1.4 0 1.7l4.3 1.6 1.7 5.2c.2.7 1.1.9 1.6.4l2.4-2.3 4.4 3.2c.6.4 1.4.1 1.6-.6L22.1 5.5c.2-.9-.7-1.5-1.5-1.2ZM8 14.1 20.2 6.6"/></svg>',
-  'hermes-desktop': '<img src="../assets/hermes-icon.png" alt="">',
-  native: '<img src="../assets/alans-way-logo-64.png" alt="">',
-};
+const GATEWAY_LOGOS = window.GatewayList.GATEWAY_LOGOS;
 const unreadOrder = window.GatewayList.createUnreadOrder();
 // Unread per gateway: Telegram's count and the native conversation's flag. Hermes Desktop exposes none.
 const unreadOn = (id, bot, gateway, inbox) => inbox[id]?.rows?.[gateway]?.unread ?? (gateway === 'telegram' && !!bot?.unread);

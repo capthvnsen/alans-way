@@ -1080,6 +1080,40 @@ test('navigation replies expose Next for another click without a snapshot, inclu
   }
 });
 
+// The desktop CI flake behind this test: on a starved runner the renderer
+// answers the challenge preflight probe after its 3s bound, so a read-only
+// eval — which cannot touch a challenge widget at all — was refused before it
+// ever ran, and the three-step batch came back with one error result. Driven
+// exactly: the main thread is blocked for 5s when the batch arrives, so no
+// probe can answer in time while the evals themselves (15s bound) outlast it.
+test('a batch of read-only evals outlives a renderer too slow for the challenge probe', live, async () => {
+  const tab = await openTab('/quiet');
+  const direct = await CDP.connect(`http://127.0.0.1:${cdpPort}`);
+  try {
+    const { sessionId } = await direct.send('Target.attachToTarget', { targetId: tab.targetId, flatten: true });
+    // Fire and forget: its answer only comes once the loop ends.
+    direct.send('Runtime.evaluate', { expression: '(() => { const t = Date.now(); while (Date.now() - t < 5000) {} })()' }, sessionId).catch(() => {});
+    const reply = await act(tab, { action: 'batch', steps: [
+      { action: 'eval', code: 'document.title' },
+      { action: 'eval', code: 'location.href' },
+      { action: 'eval', code: '1 + 1' },
+    ] });
+    assert.equal(reply.status, 200, JSON.stringify(reply.data));
+    assert.equal(reply.data.results.length, 3, `every step ran: ${JSON.stringify(reply.data.results)}`);
+    assert.equal(reply.data.results[0].value, 'quiet');
+    assert.equal(reply.data.results[2].value, 2);
+    // A script that can write still faces the probe: under the same block it
+    // is refused, because the page could not be checked for a challenge.
+    direct.send('Runtime.evaluate', { expression: '(() => { const t = Date.now(); while (Date.now() - t < 4500) {} })()' }, sessionId).catch(() => {});
+    const write = await act(tab, { action: 'eval', code: "document.title = 'written'" });
+    assert.equal(write.status, 503, JSON.stringify(write.data));
+    assert.match(write.data.error, /challenge_check_failed/);
+    assert.equal((await api(`/v1/tabs/${tab.id}/snapshot`)).data.title, 'quiet', 'the refused script never ran');
+  } finally {
+    direct.socket.close();
+  }
+});
+
 test('Search moving after the policy hit focuses Search first try, never Appearance', live, async () => {
   const { createAgentInput } = require('../src/agent-input.cjs');
   const { requireActor } = require('../src/core.cjs');

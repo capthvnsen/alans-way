@@ -184,3 +184,11 @@ test('a script that can only read the page is read-only; anything that could wri
   for (const code of READ_ONLY_SCRIPTS) assert.equal(isReadOnlyScript(code), true, code);
   for (const code of GATED_SCRIPTS) assert.equal(isReadOnlyScript(code), false, code);
 });
+
+test('both eval implementations tolerate only a failed probe for provably read-only scripts', () => {
+  const fs = require('node:fs');
+  for (const file of ['../src/main.cjs', '../scripts/vps-browser-host.cjs']) {
+    const source = fs.readFileSync(require.resolve(file), 'utf8');
+    assert.match(source, /if \(isReadOnlyScript\(code\)\) \{\s*try \{ await refuseChallenge\(wc\); \} catch \(error\) \{ if \(error\?\.code === 'challenge_present'\) throw error; \}/, `${file}: a read-only eval outlives a slow probe but is still refused on a known challenge`);
+  }
+});

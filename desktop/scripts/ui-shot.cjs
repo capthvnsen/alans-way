@@ -1,11 +1,12 @@
 // Screenshots of the real app for agents that cannot look at a screen: runs it hidden (see src/hidden-mode.cjs) with a
 // throwaway profile and fake data only, drives it to a few named states and writes one PNG per state.
-//   npm run ui:shot -- --out <dir> [--state home|chat|compact|settings|newtab]
+//   npm run ui:shot -- --out <dir> [--state home|chat|compact|settings|newtab|unified|unified-picker|unified-busy]
 const fs = require('node:fs');
 const path = require('node:path');
 
 const WIDTH = 1440, HEIGHT = 900;
-const STATES = ['home', 'chat', 'compact', 'settings', 'newtab'];
+const UNIFIED_STATES = ['unified', 'unified-picker', 'unified-busy'];
+const STATES = ['home', 'chat', 'compact', 'settings', 'newtab', ...UNIFIED_STATES];
 const KEY = 'mock-key-0000000000000001';
 
 if (!process.versions.electron) {
@@ -14,6 +15,7 @@ if (!process.versions.electron) {
   const { createMock } = require('../test/native-chat-mock.cjs');
   const { privateTmp } = require('../test/with-tmp.cjs');
   const { hiddenEnv, watchdog } = require('../test/hidden-env.cjs');
+  const { seedUnifiedShotMock } = require('../test/unified-fixture.cjs');
   const arg = name => { const at = process.argv.indexOf(`--${name}`); return at < 0 ? '' : process.argv[at + 1] || ''; };
   const out = path.resolve(arg('out') || '');
   const only = arg('state');
@@ -22,7 +24,12 @@ if (!process.versions.electron) {
   (async () => {
     const tmp = privateTmp({ strict: false });
     const profile = fs.mkdtempSync(path.join(tmp.dir, 'ui-shot-'));
-    const mock = await createMock({ key: KEY }).listen();
+    const wantsUnified = !only || UNIFIED_STATES.includes(only);
+    const mock = await createMock({ key: KEY, streamPaceMs: wantsUnified ? 180 : 0 }).listen();
+    if (wantsUnified) {
+      seedUnifiedShotMock(mock);
+      mock.botChatStream = 'stream-long-cancelled.sse';
+    }
     // Stands in for Hermes Desktop at a bot's address; one bot points at a port nothing listens on.
     const webapp = http.createServer((req, res) => {
       if (req.url === '/api/status') { res.setHeader('Content-Type', 'application/json'); return res.end('{"version":"0.23.0"}'); }
@@ -89,7 +96,7 @@ if (!process.versions.electron) {
 
     const settle = async contents => {
       await contents.insertCSS('*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}');
-      await contents.executeJavaScript('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
+      await contents.executeJavaScript('document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))');
       await sleep(300);
     };
     const shoot = async (name, contents = shell) => {
@@ -115,11 +122,11 @@ if (!process.versions.electron) {
     await run(`nativeChat.command('open', { sessionId: ${JSON.stringify(conversation.id)} })`);
     await until(() => run(`document.querySelectorAll('#native-pane .nc-row[data-id]').length > 1`), 'chat messages');
     // Rendering the long reply grows the list after the first paint, so each shot waits for the bottom to hold still.
-    const bottom = async () => {
-      const edge = () => run(`(() => { const s = document.querySelector('#native-pane .nc-scroll'); s.scrollTop = s.scrollHeight; return s.scrollHeight; })()`);
+    const bottom = async selector => {
+      const edge = () => run(`(() => { const s = document.querySelector(${JSON.stringify(selector)}); s.scrollTop = s.scrollHeight; return s.scrollHeight; })()`);
       for (let last = -1, now = await edge(); now !== last; await sleep(250)) { last = now; now = await edge(); }
     };
-    if (wanted('chat')) { await bottom(); await shoot('chat'); }
+    if (wanted('chat')) { await bottom('#native-pane .nc-scroll'); await shoot('chat'); }
 
     if (wanted('compact')) {
       // The chip shows when the send would compact first; the engine only knows context size on a live gateway.
@@ -127,7 +134,7 @@ if (!process.versions.electron) {
         : channel === 'native:state' ? { ...payload, compact: { usedTokens: 164000, windowTokens: 200000, idleSince: Date.now() } } : payload, ...rest);
       send('native:state', { ...(await run('nativeChat.getState()')), compact: { usedTokens: 164000, windowTokens: 200000, idleSince: Date.now() } });
       await until(() => run(`!document.querySelector('.nc-compact-chip')?.classList.contains('hidden')`), 'compact chip');
-      await bottom();
+      await bottom('#native-pane .nc-scroll');
       await shoot('compact');
     }
 
@@ -142,6 +149,60 @@ if (!process.versions.electron) {
       const page = new BrowserWindow({ show: false, width: WIDTH, height: HEIGHT, useContentSize: true, backgroundColor: '#09090a', webPreferences: { sandbox: true, backgroundThrottling: false } });
       await page.loadFile(path.join(__dirname, '../src/newtab.html'));
       await shoot('newtab', page.webContents);
+    }
+
+
+    if (UNIFIED_STATES.some(wanted)) {
+      await run(`workspace.command('settings', { unifiedThread: true })`);
+      await until(async () => (await run('workspace.getState()')).chatTarget === 'unified', 'unified target');
+      await until(() => run(`!document.getElementById('unified-pane').classList.contains('hidden') && !!document.querySelector('#unified-pane .uc-composer')`), 'unified pane');
+      await until(async () => (await run('unifiedChat.getState()'))?.lanes?.['hermes-desktop']?.health === 'live', 'unified Hermes lane live');
+      const unifiedState = () => run('unifiedChat.getState()');
+      const unifiedRows = () => run(`[...document.querySelectorAll('#unified-pane .nc-list > .nc-row[data-lane]')].map(row => row.dataset.lane)`);
+      const bindTelegram = async () => {
+        if (!(await unifiedState())?.telegramBound) await run(`unifiedChat.command('telegramBinding', { sessionId: 'telegram_e3455601' })`);
+        await until(async () => {
+          const state = await unifiedState();
+          return state?.telegramBound === true && state?.lanes?.telegram?.health === 'live' && state?.messages?.length === 10;
+        }, 'bound unified thread loaded');
+        await until(async () => {
+          const lanes = await unifiedRows();
+          return lanes.length === 10 && lanes.includes('telegram') && lanes.includes('hermes-desktop');
+        }, 'unified rows painted');
+        await bottom('#unified-pane .nc-scroll');
+      };
+      const unbindTelegram = async () => {
+        if ((await unifiedState())?.telegramBound) await run(`unifiedChat.command('telegramBinding', { sessionId: '' })`);
+        await until(async () => {
+          const state = await unifiedState();
+          return state?.telegramBound === false && state?.telegramCandidates?.length === 2;
+        }, 'Telegram binding cleared');
+      };
+
+      if (wanted('unified')) {
+        await bindTelegram();
+        await shoot('unified');
+      }
+      if (wanted('unified-picker')) {
+        await unbindTelegram();
+        await until(async () => {
+          const lanes = await unifiedRows();
+          return lanes.length === 5 && lanes.every(lane => lane === 'hermes-desktop');
+        }, 'unified Hermes rows painted');
+        await bottom('#unified-pane .nc-scroll');
+        await until(() => run(`document.querySelectorAll('#unified-pane .uc-bind-option').length === 2 && !document.querySelector('#unified-pane .uc-bind').classList.contains('hidden')`), 'Telegram picker');
+        await shoot('unified-picker');
+      }
+      if (wanted('unified-busy')) {
+        await bindTelegram();
+        await run(`(() => { const box = document.querySelector('#unified-pane textarea'); box.value = 'Walk me through the release checks slowly.'; box.dispatchEvent(new Event('input')); box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
+        await until(async () => {
+          const state = await unifiedState();
+          return state?.streaming && (state.streaming.text || '').length >= 18;
+        }, 'unified reply streaming', 10000);
+        await until(() => run(`!document.querySelector('#unified-pane .nc-stop').classList.contains('hidden')`), 'unified Stop button');
+        await shoot('unified-busy');
+      }
     }
     quitFixture();
   })().catch(error => { console.error(error); app.exit(1); });

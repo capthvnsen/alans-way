@@ -31,6 +31,30 @@ test('validate: if and repeat shapes are checked before anything runs', () => {
   flow.validate({ action: 'repeat', until: { text: 'x' }, steps: [{ action: 'scroll', y: 800 }], max: 20 });
 });
 
+test('validateBatch: a commit-looking or approval-uncertain flow step is refused before anything runs', () => {
+  const advice = /top level of the batch, where approval works/;
+  const commitClick = { action: 'if', when: { text: 'ready' }, then: [{ action: 'click', name: 'Place order' }] };
+  assert.throws(() => flow.validateBatch([commitClick]), advice);
+  const unknownClick = { action: 'if', when: { text: 'ready' }, then: [{ action: 'click', ref: 'e2' }] };
+  assert.doesNotThrow(() => flow.validateBatch([unknownClick]));
+  assert.throws(() => flow.validateBatch([unknownClick], { approved: true }), advice);
+  const deferredEval = { action: 'repeat', until: { text: 'done' }, steps: [{ action: 'eval', code: 'setTimeout(() => document.forms[0].submit(), 1)' }] };
+  assert.throws(() => flow.validateBatch([deferredEval]), advice);
+  const actionNavigation = { action: 'if', when: { text: 'ready' }, then: [{ action: 'navigate', url: 'https://shop.example/checkout/confirm' }] };
+  assert.throws(() => flow.validateBatch([actionNavigation]), advice);
+});
+
+test('flowApprovalError: an inner commit refusal names the top-level batch as the approval path', () => {
+  const error = new Error('commit_required: the control "Place order" looks like it buys. It did not run. Repeat the call with commit: {kind, summary, amount?, currency?, counterparty?} so the user can approve it.');
+  error.status = 403;
+  const fixed = flow.flowApprovalError(error);
+  assert.equal(fixed, error);
+  assert.equal(error.status, 403);
+  assert.match(error.message, /^commit_required:/);
+  assert.match(error.message, /top level of the batch, where approval works\./);
+  assert.doesNotMatch(error.message, /Repeat the call with commit/);
+});
+
 test('if runs one branch and reports which', async () => {
   for (const [hit, branch, want] of [[true, 'then', ['click:a']], [false, 'else', ['click:b']]]) {
     const log = [];
@@ -180,36 +204,46 @@ test('host: repeat scrolls until the row exists, bounded by max', real, async ()
   } finally { await tab.close(); }
 });
 
-test('host: every inner step passes the same commit gate as a single action', real, async () => {
+test('host: commit-looking flow steps are refused before any step runs; live-only risks fail with the way out', real, async () => {
   const tab = await openTab('/gate');
   try {
     const single = await tab.act({ action: 'click', name: 'Place order' });
     assert.match(single.error, /commit_required/);
-    const viaIf = await tab.act({ action: 'batch', steps: [{ action: 'if', when: { text: 'idle' }, then: [{ action: 'click', name: 'Place order' }] }] });
-    assert.equal(viaIf.results[0].ok, false);
-    assert.match(viaIf.results[0].error, /commit_required/);
-    const viaRepeat = await tab.act({ action: 'batch', steps: [{ action: 'repeat', until: { text: 'ordered' }, steps: [{ action: 'click', name: 'Place order' }], max: 3 }] });
-    assert.match(viaRepeat.results[0].error, /commit_required/);
+    for (const steps of [
+      [{ action: 'if', when: { text: 'idle' }, then: [{ action: 'click', name: 'Place order' }] }],
+      [{ action: 'repeat', until: { text: 'ordered' }, steps: [{ action: 'click', name: 'Place order' }], max: 3 }],
+    ]) {
+      const r = await tab.act({ action: 'batch', steps });
+      assert.ok(r.error && !r.results, JSON.stringify(r));
+      assert.match(r.error, /top level of the batch, where approval works/);
+    }
+    const viaSelector = await tab.act({ action: 'batch', steps: [{ action: 'if', when: { text: 'idle' }, then: [{ action: 'click', selector: '#buy' }] }] });
+    assert.equal(viaSelector.results[0].ok, false);
+    assert.match(viaSelector.results[0].error, /commit_required/);
+    assert.match(viaSelector.results[0].error, /top level of the batch, where approval works/);
+    assert.doesNotMatch(viaSelector.results[0].error, /Repeat the call with commit/);
     assert.equal(await tab.text(), 'Show Place order\nidle');
   } finally { await tab.close(); }
 });
 
-test('host: an approval for one step does not reach inner steps of a flow step', real, async () => {
+test('host: an approved batch with a commit risk inside a flow step is refused without consuming its approval', real, async () => {
   const tab = await openTab('/gate');
   try {
     const { harnessApproval, bindApproval } = require('./approval-fixture.cjs');
     const snap = await stack.raw(`/v1/tabs/${tab.t.id}/snapshot`);
     const body = { tabId: tab.t.id, epoch: tab.t.epoch, action: 'batch', steps: [
       { action: 'click', name: 'Show' },
-      { action: 'if', when: { text: 'safe' }, then: [{ action: 'click', name: 'Place order' }] },
+      { action: 'if', when: { text: 'safe' }, then: [{ action: 'click', selector: '#buy' }] },
     ], approval: harnessApproval(tab.t) };
     bindApproval(body, snap);
     const r = await stack.raw(`/v1/tabs/${tab.t.id}/actions`, 'POST', body);
-    assert.equal(r.results[0].ok, true, JSON.stringify(r));
-    assert.equal(r.results[1].ok, false);
-    assert.match(r.results[1].error, /commit_required|approval_invalid/);
-    assert.match(await tab.text(), /safe/);
-    assert.doesNotMatch(await tab.text(), /ordered/);
+    assert.ok(r.error && !r.results, JSON.stringify(r));
+    assert.match(r.error, /top level of the batch, where approval works/);
+    assert.match(await tab.text(), /idle/);
+    assert.doesNotMatch(await tab.text(), /safe/, 'the first top-level step never ran');
+    const again = await stack.raw(`/v1/tabs/${tab.t.id}/actions`, 'POST', body);
+    assert.match(again.error, /top level of the batch, where approval works/, 'the approval nonce was not consumed by the refused batch');
+    assert.doesNotMatch(again.error, /approval_invalid/);
   } finally { await tab.close(); }
 });
 

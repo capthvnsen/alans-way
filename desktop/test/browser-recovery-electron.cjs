@@ -337,6 +337,33 @@ if (typeof electron === 'string') {
     await until(state, s => !s.tabs.find(t => t.id === a.id).loading && !s.tabs.find(t => t.id === a.id).error);
     check('explicit error recovery reaches intended failed URL once', page.getURL() === base + '/failed' && result.commands.filter(c => c.name === 'history').length === recoveryDispatches + 1);
     check('lost input receipt is never replayed by page recovery', actionPosts === 1 && result.requests.filter(r => r.url.startsWith('/input-observed')).length === 1 && await page.executeJavaScript('inputCount === 0 && draft.value === "Untouched local draft"'));
+    // A synchronous page loop wedges its renderer. Chromium's own unresponsive
+    // timing is platform-dependent, so the regression emits that real event at
+    // the webContents seam after the loop is known to be running.
+    const hung = await command('create-tab', { url: base + '/hung' });
+    await until(state, s => s.tabs.some(t => t.id === hung.id && !t.loading && !t.error));
+    const hungWc = webContents.getAllWebContents().find(w => w.getURL() === base + '/hung');
+    const hungControl = await command('control', { id: hung.id, controller: 'agent' });
+    await hungWc.executeJavaScript('setTimeout(() => { while (1) {} }, 0)');
+    await sleep(100);
+    hungWc.emit('unresponsive');
+    await sleep(2400);
+    const hungState = (await state()).tabs.find(t => t.id === hung.id);
+    const nextStep = 'This tab stopped responding. Close it and open a new tab.';
+    check('an unresponsive agent tab is marked unrecoverable with the next step', hungState.error === nextStep, hungState);
+    if (hungState.error === nextStep) {
+      const headers = { Authorization: `Bearer ${connection.token}`, 'X-Hermes-Bot': '81001', 'Content-Type': 'application/json' };
+      const [snapshotReply, actionReply] = await Promise.all([
+        fetch(new URL(`/v1/tabs/${hung.id}/snapshot`, connection.url), { headers }).then(async r => ({ status: r.status, body: await r.json() })),
+        fetch(new URL(`/v1/tabs/${hung.id}/actions`, connection.url), { method: 'POST', headers, body: JSON.stringify({ epoch: hungControl.epoch, action: 'read' }) }).then(async r => ({ status: r.status, body: await r.json() })),
+      ]);
+      check('snapshot and action on an unresponsive tab fail fast with the next step',
+        snapshotReply.status === 503 && actionReply.status === 503 && snapshotReply.body.error === nextStep && actionReply.body.error === nextStep,
+        { snapshotReply, actionReply });
+      hungWc.emit('responsive');
+      await until(state, s => s.tabs.some(t => t.id === hung.id && !t.error));
+      check('a tab that responds again is usable again', !(await state()).tabs.find(t => t.id === hung.id).error);
+    }
     check('sibling and conversation survive all recovery/history operations', JSON.stringify(await other.executeJavaScript('({value:draft.value,count:inputCount,url:location.href})')) === JSON.stringify(otherBefore)
       && JSON.stringify(await conversation.executeJavaScript('({value:conversation.value,url:location.href})')) === JSON.stringify(conversationBefore) && (await state()).selectedBotId === before.selectedBotId);
     result.actionPosts = actionPosts;

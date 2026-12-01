@@ -20,6 +20,7 @@ const publicCandidate = (candidate) => ({
   lastActive: Number(candidate?.lastActive) || 0,
 });
 const publicCandidates = (rows) => (Array.isArray(rows) ? rows : []).map(publicCandidate).filter((candidate) => validSession(candidate.id));
+const telegramTitle = (candidates, sessionId) => str((Array.isArray(candidates) ? candidates : []).find((candidate) => candidate?.id === sessionId)?.title, 200);
 
 function unifiedKey(sessionId, id) {
   return `hermes:${sessionId}:${id}`;
@@ -111,6 +112,7 @@ function createUnifiedController({
       sendVia,
       streaming: running ? { lane: 'hermes-desktop', text: str(running.text, 100000) } : null,
       telegramBound: !!entry.telegramSessionId,
+      telegramTitle: entry.telegramSessionId ? str(entry.telegramTitle, 200) : '',
       // null until the server has listed them, so the pane never claims there are none while still loading.
       telegramCandidates: entry.telegramCandidates,
     };
@@ -140,6 +142,7 @@ function createUnifiedController({
       entry.telegramCandidates = read.candidates;
       if (!entry.telegramSessionId && read.candidates.length === 1) {
         entry.telegramSessionId = read.candidates[0].id;
+        entry.telegramTitle = telegramTitle(read.candidates, entry.telegramSessionId);
         try { saveTelegramBinding(entry.botId, entry.telegramSessionId); } catch {}
         entry.store = storeFactory({ client: read.client, bindings: { telegramSessionId: entry.telegramSessionId }, pageSize });
       }
@@ -188,6 +191,7 @@ function createUnifiedController({
         try { saveTelegramBinding(entry.botId, telegramSessionId); } catch {}
       }
       entry.telegramSessionId = telegramSessionId;
+      entry.telegramTitle = telegramTitle(candidates?.telegram, telegramSessionId);
       entry.store = client ? storeFactory({ client, bindings: { telegramSessionId }, pageSize }) : null;
       entry.prepared = true;
       if (entry.store) await entry.store.refresh();
@@ -212,7 +216,7 @@ function createUnifiedController({
     }
     generation++;
     if (timer) { timers.clearInterval(timer); timer = null; }
-    current = { botId, botName: str(botName, 200), shown: true, store: null, botChatId: '', telegramSessionId: '', telegramCandidates: null, sendVia: '', preparing: false, prepared: false, running: false, bindingBusy: false };
+    current = { botId, botName: str(botName, 200), shown: true, store: null, botChatId: '', telegramSessionId: '', telegramTitle: '', telegramCandidates: null, sendVia: '', preparing: false, prepared: false, running: false, bindingBusy: false };
     prepare(current, generation).catch(() => {});
   }
 
@@ -264,6 +268,7 @@ function createUnifiedController({
       }
       saveTelegramBinding(entry.botId, wanted);
       entry.telegramSessionId = wanted;
+      entry.telegramTitle = telegramTitle(read.candidates, wanted);
       entry.telegramCandidates = read.candidates;
       entry.store = read.client ? storeFactory({ client: read.client, bindings: { telegramSessionId: wanted }, pageSize }) : null;
       push();

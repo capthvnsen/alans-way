@@ -239,6 +239,21 @@ test('an existing Telegram binding is used without guessing and sendVia stays He
   assert.equal(h.controller.state().sendVia, 'hermes-desktop');
 });
 
+test('the projected state carries only the bound Telegram title, capped at 200 characters', async () => {
+  const longTitle = `Launch ${'x'.repeat(240)}`;
+  const h = controllerHarness({
+    sessions: [session('telegram_1', 'telegram', { title: longTitle })],
+    bindings: { 1001: { telegramSessionId: 'telegram_1' } },
+  });
+  h.controller.show({ botId: '1001', botName: 'Atlas' });
+  await ready(h.controller);
+  assert.equal(h.controller.state().telegramTitle, longTitle.slice(0, 200));
+  assert.equal(h.controller.state().telegramTitle.length, 200);
+
+  await h.controller.command('telegramBinding', { sessionId: '' });
+  assert.equal(h.controller.state().telegramTitle, '');
+});
+
 test('a Telegram binding can be chosen, validated, and cleared', async () => {
   const h = controllerHarness({
     sessions: [session('telegram_1', 'telegram'), session('telegram_2', 'telegram', { title: 'Second Telegram' })],

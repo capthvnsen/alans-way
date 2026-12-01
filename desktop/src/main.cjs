@@ -17,7 +17,7 @@ const { pathToFileURL, fileURLToPath } = require('node:url');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const { spawn, execFileSync } = require('node:child_process');
-const { readCapped, normalizeUrl, agentPageUrl, agentHostBarrier, faviconTarget, faviconQueue, redactTabForBot, continuedOnVm, cdpMethodError, parseRemoteUrl, isSshTarget, normalizeHost, requireActor: requireActorCore, requireAgentRead, requireAgentClaim, takeoverDelay, reviewedHandoff, isAuthorized, sanitizeBots, errorMessage, followVmRemoteUrl, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, cdpChallengeSafe } = require('./core.cjs');
+const { readCapped, normalizeUrl, agentPageUrl, agentHostBarrier, faviconTarget, faviconQueue, redactTabForBot, continuedOnVm, cdpMethodError, parseRemoteUrl, isSshTarget, normalizeHost, requireActor: requireActorCore, requireAgentRead, requireAgentClaim, takeoverDelay, reviewedHandoff, isAuthorized, sanitizeBots, errorMessage, TAB_UNRESPONSIVE_MESSAGE, requireResponsiveTab, followVmRemoteUrl, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, cdpChallengeSafe } = require('./core.cjs');
 const { createAvatarStore, AVATAR_SCHEME } = require('./avatar-store.cjs');
 const { sameOriginWindow, queueWithDeadline, resolveChatSurface, usableSurfaces, surfaceForBot, inboxRow, canvasStripTabs, keepBots, writePrivateJson, normalizePreferences, coalesce, createSaver, createRetry, hostAllowed, fileUrlMatches, linuxTrayUsable, pollTier, watchChange, tailscaleSshHost, tailscaleSshHostAsync, createPointerFeed } = require('./shell-support.cjs');
 const { buildAgentPrompt } = require('./agent-prompt.cjs');
@@ -53,6 +53,7 @@ const { createVmUpdater, vmTargets, snoozeUntil, vmRetryState, vmCheckEntry, pru
 const { latestPluginTag, latestHostRelease, stableHostTarget, versionRecord, describeVersions, runSteps, summarizeRun, reportText, reportDeliveryText, deliverPendingUpdateReport, restartWarning, pluginStepResult, runLogText } = require('./update-all.cjs');
 const { describeBuild, readBuildInfo } = require('./build-channel.cjs');
 const { createAgentInput, withTimeout, PREFLIGHT_READY, APPROVED, refuseChallenge, tintScript, botAccent, boundedJs, readJs, frameOf, INPUT_ACTIONS } = require('./agent-input.cjs');
+const { isReadOnlyScript } = require('./commit-patterns.cjs');
 const { createHermesHub } = require('./hermes-hub.cjs');
 const { createActivityTracker } = require('./activity.cjs');
 const { createActivityBackoff } = require('./activity-backoff.cjs');
@@ -1172,11 +1173,34 @@ function createTab({ url = 'about:blank', filePath = '', openerId = '', botId = 
     if (!isMainFrame || code === -3 || url !== (tab.navigationUrl || tab.recoveryUrl || view.webContents.getURL())) return;
     tab.recoveryUrl = url; tab.navigationUrl = ''; tab.error = description; tab.loading = false; broadcast();
   });
+  // A renderer that stays busy past Chromium's unresponsive notice cannot be
+  // trusted again: earlier scripts may still be queued behind the loop. Never
+  // crash a page a person may be reading; close-and-reopen is the recovery.
+  let unresponsiveTimer;
+  view.webContents.on('unresponsive', () => {
+    clearTimeout(unresponsiveTimer);
+    unresponsiveTimer = setTimeout(() => {
+      if (view.webContents.isDestroyed() || !tabs.has(tab.id) || tab.unresponsive) return;
+      tab.unresponsive = true;
+      tab.loading = false;
+      tab.refs.clear(); tab.snapshotStamp = null; tab.scan = null; tab.lastRead = null; tab.generation++;
+      tab.error = TAB_UNRESPONSIVE_MESSAGE; broadcast();
+    }, 2000);
+    unresponsiveTimer.unref?.();
+  });
+  // A heavy page can freeze for a few seconds and come back; the tab is usable again when it does.
+  view.webContents.on('responsive', () => {
+    clearTimeout(unresponsiveTimer);
+    if (!tab.unresponsive) return;
+    tab.unresponsive = false;
+    if (tab.error === TAB_UNRESPONSIVE_MESSAGE) tab.error = '';
+    broadcast();
+  });
   view.webContents.on('render-process-gone', () => {
     tab.recoveryUrl = tab.navigationUrl || view.webContents.getURL() || tab.requestedUrl;
     tab.navigationUrl = ''; tab.loading = false;
     tab.refs.clear(); tab.snapshotStamp = null; tab.scan = null; tab.lastRead = null; tab.generation++;
-    tab.error = 'This page stopped. Reload to reconnect.'; broadcast();
+    tab.error = tab.unresponsive ? TAB_UNRESPONSIVE_MESSAGE : 'This page stopped. Reload to reconnect.'; broadcast();
   });
   // Pages can close themselves (OAuth popups end with window.close()); once the
   // webContents is gone the tab is a zombie — route it through normal cleanup.
@@ -1586,10 +1610,16 @@ function trustSender(event) {
     if (!expected || event.senderFrame !== event.sender.mainFrame || !fileUrlMatches(event.sender.getURL(), expected)) throw new Error('untrusted');
   } catch { throw new Error('Untrusted workspace request.'); }
 }
+let telegramOpenTurn = Promise.resolve();
 async function openBot(id) {
   if (!prefs.bots.some((bot) => bot.id === id)) throw new Error('Select a verified Telegram bot.');
   selectAgent(id);
   savePreferences(); broadcast();
+  const turn = telegramOpenTurn.then(() => openTelegramBot(id));
+  telegramOpenTurn = turn.catch(() => {});
+  return turn;
+}
+async function openTelegramBot(id) {
   const selected = await boundedJs(telegramView.webContents, `(() => {
     const link = [...document.querySelectorAll('#LeftColumn a[href]')].find(el => el.hash?.slice(1).split('_')[0] === '${id}');
     if (link) {
@@ -3101,13 +3131,14 @@ const intParam = (url, key, min, max) => {
 async function snapshot(tab, opts = {}) {
   const { work, tail } = queueWithDeadline(tab.queue, async () => {
     requireAgentRead(tab);
+    requireResponsiveTab(tab);
     const generation = ++tab.generation;
     let timer;
     // A wedged renderer leaves executeJavaScript pending forever; bound it so
     // a snapshot can never outlive the connector's own timeout.
     const read = () => Promise.race([
       cachedSnapshot(code => { requireAgentRead(tab); return readJs(tab.view.webContents, code, 20000); }, { parseWaitMs: SNAPSHOT_PARSE_MS, ...opts, seed: tab.refSeed, ...vaultLock.readOptions(tab) }),
-      new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('Snapshot timed out after 10s. The page may be unresponsive.'), { status: 503 })), 10000); }),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('Snapshot timed out after 10s. ' + TAB_UNRESPONSIVE_MESSAGE), { status: 503 })), 10000); }),
     ]).finally(() => clearTimeout(timer));
     let result = await read();
     // A Cloudflare check that clears by itself is waited out here too.
@@ -3314,8 +3345,12 @@ async function performStep(tab, body, botId, depth, isAborted) {
   vaultLock.guardAction(tab, body);
   const overseer = isOverseer(botId);
   requireActor(tab, botId, body.epoch, true, overseer);
+  requireResponsiveTab(tab);
   const wc = tab.view.webContents;
   if (depth === 0) await syncDialogGuard(tab);
+  if (depth === 0 && body.action === 'batch' && Array.isArray(body.steps)) {
+    try { batchFlow.validateBatch(body.steps.slice(0, 25), { approved: body.approval !== undefined }); } catch (error) { throw Object.assign(error, { status: 400 }); }
+  }
   if (depth === 0) agentInput.approve(tab, body);
   const reply = (payload) => depth > 0 ? payload : actionReply(tab, payload);
   const finish = async (payload, opts) => depth > 0 ? { ...payload, ...(opts?.clicked ? { clicked: opts.clicked } : {}) } : actionReply(tab, { ...payload, ...(await actionEffect(tab, { ...opts, held: body.generation })) });
@@ -3324,7 +3359,10 @@ async function performStep(tab, body, botId, depth, isAborted) {
     if (depth === 0 || !body[FLOW]) throw Object.assign(new Error('if and repeat run inside a batch.'), { status: 400 });
     dryRun(tab);
     // Inner steps get the epoch only: an approval belongs to one top-level step, so they face the commit gate on their own.
-    return batchFlow.run(body, { ctx: body[FLOW], test: probe, aborted: isAborted, before: () => { if (isAborted()) throw Object.assign(new Error('The request was closed; remaining steps were not run.'), { status: 499 }); }, leaf: (step) => performAction(tab, { ...step, epoch: body.epoch }, botId, 1, isAborted) });
+    return batchFlow.run(body, { ctx: body[FLOW], test: probe, aborted: isAborted, before: () => { if (isAborted()) throw Object.assign(new Error('The request was closed; remaining steps were not run.'), { status: 499 }); }, leaf: async (step) => {
+      try { return await performAction(tab, { ...step, epoch: body.epoch }, botId, 1, isAborted); }
+      catch (error) { throw batchFlow.flowApprovalError(error); }
+    } });
   }
   if (body.action === 'batch') {
     if (depth > 0) throw Object.assign(new Error('Batches cannot nest.'), { status: 400 });
@@ -3379,14 +3417,20 @@ async function performStep(tab, body, botId, depth, isAborted) {
     const code = String(body.code || '');
     if (!code || code.length > 16384) throw Object.assign(new Error('eval needs a code string (max 16KB).'), { status: 400 });
     const wc = tab.view.webContents;
-    // Page script can reach a widget anywhere on the page.
-    await refuseChallenge(wc);
+    // A script that can write can reach a widget anywhere on the page, so it
+    // faces the probe no matter how slowly it answers. A provably read-only
+    // one cannot answer a challenge at all: it is still refused when the page
+    // is known to show one, but a probe that cannot answer in time must not
+    // refuse it either — reads never face this guard.
+    if (isReadOnlyScript(code)) {
+      try { await refuseChallenge(wc); } catch (error) { if (error?.code === 'challenge_present') throw error; }
+    } else await refuseChallenge(wc);
     await agentInput.guard(tab, body);
     let evalTimer;
     dryRun(tab);
     let value = await Promise.race([
       dispatchScript(tab, body, () => frameOf(wc).executeJavaScript(code, true)),
-      new Promise((_, reject) => { evalTimer = setTimeout(() => reject(Object.assign(new Error('eval timed out after 15s.'), { status: 408 })), 15000); }),
+      new Promise((_, reject) => { evalTimer = setTimeout(() => reject(Object.assign(new Error('eval timed out after 15s. ' + TAB_UNRESPONSIVE_MESSAGE), { status: 408 })), 15000); }),
     ]).finally(() => clearTimeout(evalTimer));
     // A takeover while the eval ran seals the result: the human's page state
     // is not returned to the bot.
