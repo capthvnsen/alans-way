@@ -94,13 +94,13 @@ function createSaver({ snapshot, write, onError = () => {}, delayMs = 250 }) {
     clearTimeout(timer); timer = undefined;
     try {
       const data = snapshot();
-      if (!data) return false;
+      if (!data) return 'empty';
       const text = JSON.stringify(data, null, 2);
-      if (text === lastText) return false;
+      if (text === lastText) return 'unchanged';
       write(text);
       lastText = text;
-      return true;
-    } catch (error) { onError(error); return false; }
+      return 'written';
+    } catch (error) { onError(error); return 'failed'; }
   }
   function schedule() { if (!timer) { timer = setTimeout(flush, delayMs); timer.unref?.(); } }
   return { schedule, flush, seed(data) { lastText = JSON.stringify(data, null, 2); } };

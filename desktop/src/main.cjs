@@ -298,7 +298,8 @@ function savePreferences() { prefsSaver.flush(); }
 function savePreferencesSoon() { prefsSaver.schedule(); }
 // Delivery must not start, or a restart be offered, before its record is durable.
 function saveUpdateReport() {
-  if (!prefsSaver.flush()) throw new Error('The update report could not be saved. Check that app data is writable before restarting.');
+  const result = prefsSaver.flush();
+  if (result !== 'written' && result !== 'unchanged') throw new Error('The update report could not be saved. Check that app data is writable before restarting.');
 }
 // Onboarding and the path check need this computer's SSH address as the agent
 // machine reaches it; derive it from Tailscale while the field was never set
@@ -557,12 +558,13 @@ function persistSettingsPreferences(next) {
     fs.mkdirSync(app.getPath('userData'), { recursive: true });
     writePrivateJson(path.join(app.getPath('userData'), 'preferences.json'), next);
   } catch (error) {
-    throw new Error('App data could not be written. Check that it is writable before trying again.', { cause: error });
+    throw new Error("Could not save settings. Check free disk space and that the app's data folder is writable.", { cause: error });
   }
   prefs = next;
   prefsSaver.seed(prefs);
 }
 function settingsWriteReceipt(entry) {
+  if (entry.record?.status === 'failed') return { settingsWrite: { status: 'failed', detail: entry.record.detail || '' }, state: getState() };
   let saved;
   try { saved = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'preferences.json'), 'utf8')); }
   catch { return { settingsWrite: { status: 'unknown', detail: 'Saved settings could not be read. Check again.' }, state: getState() }; }
