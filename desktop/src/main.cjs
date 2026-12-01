@@ -31,7 +31,7 @@ const cloudModel = require('./cloud-model.cjs');
 const { profileInventoryCommand } = require('./env-write.cjs');
 const { posixCommand } = require('./remote-shell.cjs');
 const cloudTelegram = require('./cloud-telegram.cjs');
-const { openUsernameScript } = require('./telegram-open.cjs');
+const { openUsernameScript, createTelegramOpenQueue } = require('./telegram-open.cjs');
 const macUpdate = require('./mac-update.cjs');
 const setupCheck = require('./setup-check.cjs');
 const { createLog } = require('./main-log.cjs');
@@ -1614,14 +1614,12 @@ function trustSender(event) {
     if (!expected || event.senderFrame !== event.sender.mainFrame || !fileUrlMatches(event.sender.getURL(), expected)) throw new Error('untrusted');
   } catch { throw new Error('Untrusted workspace request.'); }
 }
-let telegramOpenTurn = Promise.resolve();
+const enqueueTelegramOpen = createTelegramOpenQueue(openTelegramBot, { timeoutMs: 20000 });
 async function openBot(id) {
   if (!prefs.bots.some((bot) => bot.id === id)) throw new Error('Select a verified Telegram bot.');
   selectAgent(id);
   savePreferences(); broadcast();
-  const turn = telegramOpenTurn.then(() => openTelegramBot(id));
-  telegramOpenTurn = turn.catch(() => {});
-  return turn;
+  return enqueueTelegramOpen(id);
 }
 async function openTelegramBot(id) {
   const selected = await boundedJs(telegramView.webContents, `(() => {

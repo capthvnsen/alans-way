@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 const { sanitizeBots } = require('../src/core.cjs');
-const { openUsernameScript } = require('../src/telegram-open.cjs');
+const { openUsernameScript, createTelegramOpenQueue } = require('../src/telegram-open.cjs');
 
 // Exercise the shipped command, including its old hash path, without loading
 // the app, a real Telegram session, or any preferences.
@@ -110,4 +110,34 @@ test('invalid usernames never reach Telegram', async () => {
   const f = fixture();
   await assert.rejects(f.run('bot?start=payload'), /username/);
   assert.equal(f.prefs.selectedBotId, 'old-bot');
+});
+
+test('a stalled bot open times out and lets the queued open proceed', async () => {
+  const opened = [];
+  const enqueue = createTelegramOpenQueue(id => id === 'stall' ? new Promise(() => {}) : Promise.resolve(opened.push(id)), { timeoutMs: 20 });
+  const stalled = enqueue('stall');
+  const followup = enqueue('followup');
+  await assert.rejects(stalled, /Telegram did not open in time/);
+  await followup;
+  assert.deepEqual(opened, ['followup']);
+});
+
+test('only the latest queued bot opens and opens stay one at a time', async () => {
+  const opened = [];
+  let active = 0, concurrent = false;
+  const enqueue = createTelegramOpenQueue(async id => {
+    if (active) concurrent = true;
+    active++;
+    await new Promise(resolve => setTimeout(resolve, 5));
+    active--;
+    opened.push(id);
+  }, { timeoutMs: 100 });
+  const first = enqueue('one');
+  const skipped = enqueue('two');
+  const latest = enqueue('three');
+  assert.deepEqual(await skipped, { skipped: true });
+  await first;
+  await latest;
+  assert.deepEqual(opened, ['one', 'three']);
+  assert.equal(concurrent, false);
 });

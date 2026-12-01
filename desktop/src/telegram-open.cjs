@@ -83,8 +83,37 @@ async function resolveUsername(username, timeoutMs) {
   }
 }
 
+function createTelegramOpenQueue(open, { timeoutMs = 20000 } = {}) {
+  let draining = false, queued = null;
+  const bounded = id => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Telegram did not open in time. Try again.')), timeoutMs);
+    timer.unref?.();
+    Promise.resolve().then(() => open(id)).then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+  const drain = async () => {
+    if (draining) return;
+    draining = true;
+    try {
+      while (queued) {
+        const job = queued;
+        queued = null;
+        try { job.resolve(await bounded(job.id)); }
+        catch (error) { job.reject(error); }
+      }
+    } finally { draining = false; }
+  };
+  return id => {
+    if (queued) queued.resolve({ skipped: true });
+    const job = { id };
+    const result = new Promise((resolve, reject) => { job.resolve = resolve; job.reject = reject; });
+    queued = job;
+    drain();
+    return result;
+  };
+}
+
 function openUsernameScript(username, timeoutMs = 15000) {
   return `(${resolveUsername.toString()})(${JSON.stringify(username)}, ${JSON.stringify(timeoutMs)})`;
 }
 
-module.exports = { openUsernameScript };
+module.exports = { openUsernameScript, createTelegramOpenQueue };
