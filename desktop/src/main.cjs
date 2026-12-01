@@ -1184,7 +1184,14 @@ function createTab({ url = 'about:blank', filePath = '', openerId = '', botId = 
     }, 2000);
     unresponsiveTimer.unref?.();
   });
-  view.webContents.on('responsive', () => { if (!tab.unresponsive) clearTimeout(unresponsiveTimer); });
+  // A heavy page can freeze for a few seconds and come back; the tab is usable again when it does.
+  view.webContents.on('responsive', () => {
+    clearTimeout(unresponsiveTimer);
+    if (!tab.unresponsive) return;
+    tab.unresponsive = false;
+    if (tab.error === TAB_UNRESPONSIVE_MESSAGE) tab.error = '';
+    broadcast();
+  });
   view.webContents.on('render-process-gone', () => {
     tab.recoveryUrl = tab.navigationUrl || view.webContents.getURL() || tab.requestedUrl;
     tab.navigationUrl = ''; tab.loading = false;

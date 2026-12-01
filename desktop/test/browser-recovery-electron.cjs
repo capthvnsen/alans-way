@@ -360,6 +360,9 @@ if (typeof electron === 'string') {
       check('snapshot and action on an unresponsive tab fail fast with the next step',
         snapshotReply.status === 503 && actionReply.status === 503 && snapshotReply.body.error === nextStep && actionReply.body.error === nextStep,
         { snapshotReply, actionReply });
+      hungWc.emit('responsive');
+      await until(state, s => s.tabs.some(t => t.id === hung.id && !t.error));
+      check('a tab that responds again is usable again', !(await state()).tabs.find(t => t.id === hung.id).error);
     }
     check('sibling and conversation survive all recovery/history operations', JSON.stringify(await other.executeJavaScript('({value:draft.value,count:inputCount,url:location.href})')) === JSON.stringify(otherBefore)
       && JSON.stringify(await conversation.executeJavaScript('({value:conversation.value,url:location.href})')) === JSON.stringify(conversationBefore) && (await state()).selectedBotId === before.selectedBotId);
