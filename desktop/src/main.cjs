@@ -1216,12 +1216,13 @@ function createTab({ url = 'about:blank', filePath = '', openerId = '', botId = 
   });
   view.webContents.on('render-process-gone', () => {
     clearTimeout(unresponsiveTimer);
+    const wasUnresponsive = tab.unresponsive;
     clearUnresponsiveTab(tab);
     tab.documentStamp = (tab.documentStamp || 0) + 1;
     tab.recoveryUrl = tab.navigationUrl || view.webContents.getURL() || tab.requestedUrl;
     tab.navigationUrl = ''; tab.loading = false;
     tab.refs.clear(); tab.snapshotStamp = null; tab.scan = null; tab.lastRead = null; tab.generation++;
-    tab.error = tab.unresponsive ? TAB_UNRESPONSIVE_MESSAGE : 'This page stopped. Reload to reconnect.'; broadcast();
+    tab.error = wasUnresponsive ? TAB_UNRESPONSIVE_MESSAGE : 'This page stopped. Reload to reconnect.'; broadcast();
   });
   // Pages can close themselves (OAuth popups end with window.close()); once the
   // webContents is gone the tab is a zombie — route it through normal cleanup.
