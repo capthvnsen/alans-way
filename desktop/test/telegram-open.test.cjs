@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 const { sanitizeBots } = require('../src/core.cjs');
-const { openUsernameScript, createTelegramOpenQueue, telegramChatIdFromUrl } = require('../src/telegram-open.cjs');
+const { openUsernameScript, createTelegramOpenQueue, telegramChatIdFromUrl, telegramRenderedChatScript, clearTelegramComposerScript } = require('../src/telegram-open.cjs');
 const { ipcErrorMessage } = require('../src/ipc-error.js');
 
 // Exercise the shipped command, including its old hash path, without loading
@@ -113,24 +113,67 @@ test('invalid usernames never reach Telegram', async () => {
   assert.equal(f.prefs.selectedBotId, 'old-bot');
 });
 
+test('telegramChatIdFromUrl accepts only canonical bot ids in a URL hash', () => {
+  const base = 'https://web.telegram.org/a/';
+  const cases = [
+    ['#123', `${base}#123`, '123'],
+    ['#-100123', `${base}#-100123`, ''],
+    ['#@somebot', `${base}#@somebot`, ''],
+    ['#123_456', `${base}#123_456`, '123'],
+    ['#123/456', `${base}#123/456`, '123'],
+    ['#123abc', `${base}#123abc`, ''],
+    ['#123?x=1', `${base}#123?x=1`, ''],
+    ['?p=123', `${base}?p=123`, ''],
+    ['empty hash', base, ''],
+    ['not a url #123', 'not a url #123', ''],
+    ['21-digit id', `${base}#123456789012345678901`, ''],
+    ['?account=2#123', `${base}?account=2#123`, '123'],
+    ['#123_junk', `${base}#123_junk`, ''],
+    ['#123#456', `${base}#123#456`, ''],
+    ['#0123', `${base}#0123`, ''],
+  ];
+  for (const [name, input, expected] of cases) assert.equal(telegramChatIdFromUrl(input), expected, name);
+});
+
 
 const shareCommand = source.slice(source.indexOf("      case 'share-page': {"), source.indexOf("      case 'handoff':"));
-function shareFixture({ openResult, initialUrl = 'https://web.telegram.org/a/#999', moveAwayAfterInsert = false } = {}) {
+function shareFixture({
+  openResult,
+  initialUrl = 'https://web.telegram.org/a/#999',
+  renderedPeer,
+  moveAwayAfterInsert = false,
+  moveRenderedAwayAfterInsert = false,
+  becomeReadyAfter = 0,
+} = {}) {
   const cdp = [], evaluations = [];
-  let url = initialUrl, attached = false;
+  let url = initialUrl, attached = false, probes = 0, focused = true, cleared = 0;
+  let peer = renderedPeer ?? telegramChatIdFromUrl(initialUrl);
   const tab = { view: { webContents: { getURL: () => 'https://example.com/article', getTitle: () => 'Example article' } } };
   const tg = {
     isDestroyed: () => false,
     isLoading: () => false,
     getURL: () => url,
-    executeJavaScript: async script => { evaluations.push(script); return { x: 10, y: 10 }; },
+    executeJavaScript: async script => {
+      evaluations.push(script);
+      if (telegramRenderedChatScript && script === telegramRenderedChatScript()) {
+        probes++;
+        if (becomeReadyAfter && probes >= becomeReadyAfter) peer = '123';
+        return { peerId: peer, hasComposer: true, point: { x: 10, y: 10 }, composerFocused: focused };
+      }
+      if (clearTelegramComposerScript && script === clearTelegramComposerScript()) { cleared++; return true; }
+      return null;
+    },
     debugger: {
       isAttached: () => attached,
       attach: () => { attached = true; },
       detach: () => { attached = false; },
       sendCommand: async (method) => {
         cdp.push(method);
-        if (moveAwayAfterInsert && method === 'Input.insertText') url = 'https://web.telegram.org/a/#999';
+        if (method === 'Input.insertText' && moveAwayAfterInsert) {
+          url = 'https://web.telegram.org/a/#999';
+          peer = '999';
+        }
+        if (method === 'Input.insertText' && moveRenderedAwayAfterInsert) peer = '999';
       },
     },
   };
@@ -138,9 +181,10 @@ function shareFixture({ openResult, initialUrl = 'https://web.telegram.org/a/#99
     tabs: { get: id => id === 'tab' ? tab : undefined }, shownTabId: () => 'tab',
     prefs: { selectedBotId: '123' }, telegramView: { webContents: tg },
     openBot: async id => { assert.equal(id, '123'); return openResult; }, telegramChatIdFromUrl,
+    telegramRenderedChatScript, clearTelegramComposerScript, SHARE_CHAT_PROBE_MS: 300,
     withTimeout: promise => promise, CDP_COMMAND_MS: 1000, setTimeout,
   });
-  return { run, cdp, evaluations };
+  return { run, cdp, evaluations, probes: () => probes, cleared: () => cleared };
 }
 
 test('share-page treats a skipped bot open as failure and never types into the open chat', async () => {
