@@ -1695,11 +1695,19 @@ async function openTelegramHash(hash, token) {
   for (let attempt = 0; attempt < 2; attempt++) {
     throwIfTelegramOpenAborted(token);
     if (wc.getURL() === target) {
+      let rendered = null;
+      try {
+        rendered = await raceTelegramOpenAbort(boundedJs(wc, telegramRenderedChatScript(), 1000), token);
+      } catch (error) {
+        throwIfTelegramOpenAborted(token);
+      }
+      throwIfTelegramOpenAborted(token);
+      if (rendered?.peerId === hash && rendered.hasComposer === true) return;
       await raceTelegramOpenAbort(settleNavigation(wc, () => wc.reload()), token);
       throwIfTelegramOpenAborted(token);
     } else {
       // If Telegram ignores the hash change (the open chat does not move), reload once.
-      const read = () => wc.executeJavaScript(`(document.querySelector('#MiddleColumn .MiddleHeader')?.textContent || '') + '|' + !!document.querySelector('#MiddleColumn .Composer')`);
+      const read = async () => JSON.stringify(await wc.executeJavaScript(telegramRenderedChatScript()));
       // The baseline read goes out before the navigation so it sees the old chat.
       watchChange({ read, delayMs: 1500, onStuck: () => { if (!token?.aborted && !wc.isDestroyed() && wc.getURL() === target) wc.reload(); } });
       await raceTelegramOpenAbort(signInGate.load(wc, target, { alive: () => telegramView?.webContents === wc && !token?.aborted }), token);

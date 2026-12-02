@@ -208,6 +208,41 @@ test('share-page re-verifies the committed bot chat immediately before Enter', a
   assert.equal(f.cdp.includes('Input.dispatchKeyEvent'), false, 'Enter is never sent after the chat changes');
 });
 
+function hashFixture({ initialUrl = 'https://web.telegram.org/a/#123', rendered = {} } = {}) {
+  const events = [];
+  let url = initialUrl;
+  const wc = {
+    getURL: () => url,
+    isDestroyed: () => false,
+    reload: () => events.push('reload'),
+    executeJavaScript: async () => {
+      events.push('probe');
+      return { peerId: '', hasComposer: false, point: null, composerFocused: false, ...rendered };
+    },
+  };
+  const run = vm.runInNewContext(`(async () => { ${hash}; await openTelegramHash('123'); })`, {
+    TELEGRAM: 'https://web.telegram.org/a/', telegramView: { webContents: wc }, telegramRenderedChatScript,
+    throwIfTelegramOpenAborted: () => {}, raceTelegramOpenAbort: promise => promise,
+    boundedJs: (wc, script) => wc.executeJavaScript(script),
+    settleNavigation: async (_wc, trigger) => { trigger(); },
+    signInGate: { load: async (_wc, target) => { events.push('load'); url = target; } },
+    watchChange: () => {},
+  });
+  return { run, events };
+}
+
+test('openTelegramHash does not reload a healthy rendered chat at the target URL', async () => {
+  const f = hashFixture({ rendered: { peerId: '123', hasComposer: true, point: { x: 10, y: 10 } } });
+  await f.run();
+  assert.deepEqual(f.events, ['probe'], 'the healthy chat is verified and left alone');
+});
+
+test('openTelegramHash reloads a same-URL chat that is not rendered', async () => {
+  const f = hashFixture({ rendered: { peerId: '999', hasComposer: true, point: { x: 10, y: 10 } } });
+  await f.run();
+  assert.ok(f.events.includes('reload'), 'the genuinely stuck chat still reloads');
+});
+
 test('a superseded bot open resolves skipped and lets the latest open proceed', async () => {
   const opened = [];
   const enqueue = createTelegramOpenQueue((id, token) => id === 'stall' ? new Promise(() => {}) : Promise.resolve(!token.aborted && opened.push(id)), { timeoutMs: 20 });
