@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 const { sanitizeBots } = require('../src/core.cjs');
-const { openUsernameScript, createTelegramOpenQueue } = require('../src/telegram-open.cjs');
+const { openUsernameScript, createTelegramOpenQueue, telegramChatIdFromUrl } = require('../src/telegram-open.cjs');
 const { ipcErrorMessage } = require('../src/ipc-error.js');
 
 // Exercise the shipped command, including its old hash path, without loading
@@ -113,12 +113,63 @@ test('invalid usernames never reach Telegram', async () => {
   assert.equal(f.prefs.selectedBotId, 'old-bot');
 });
 
-test('a stalled bot open times out and lets the queued open proceed', async () => {
+
+const shareCommand = source.slice(source.indexOf("      case 'share-page': {"), source.indexOf("      case 'handoff':"));
+function shareFixture({ openResult, initialUrl = 'https://web.telegram.org/a/#999', moveAwayAfterInsert = false } = {}) {
+  const cdp = [], evaluations = [];
+  let url = initialUrl, attached = false;
+  const tab = { view: { webContents: { getURL: () => 'https://example.com/article', getTitle: () => 'Example article' } } };
+  const tg = {
+    isDestroyed: () => false,
+    isLoading: () => false,
+    getURL: () => url,
+    executeJavaScript: async script => { evaluations.push(script); return { x: 10, y: 10 }; },
+    debugger: {
+      isAttached: () => attached,
+      attach: () => { attached = true; },
+      detach: () => { attached = false; },
+      sendCommand: async (method) => {
+        cdp.push(method);
+        if (moveAwayAfterInsert && method === 'Input.insertText') url = 'https://web.telegram.org/a/#999';
+      },
+    },
+  };
+  const run = vm.runInNewContext(`(async () => { switch ('share-page') { ${shareCommand} } })`, {
+    tabs: { get: id => id === 'tab' ? tab : undefined }, shownTabId: () => 'tab',
+    prefs: { selectedBotId: '123' }, telegramView: { webContents: tg },
+    openBot: async id => { assert.equal(id, '123'); return openResult; }, telegramChatIdFromUrl,
+    withTimeout: promise => promise, CDP_COMMAND_MS: 1000, setTimeout,
+  });
+  return { run, cdp, evaluations };
+}
+
+test('share-page treats a skipped bot open as failure and never types into the open chat', async () => {
+  const f = shareFixture({ openResult: { skipped: true } });
+  await assert.rejects(f.run(), /did not open that chat/i);
+  assert.equal(f.evaluations.length, 0, 'the composer is never probed');
+  assert.deepEqual(f.cdp, [], 'nothing is typed or sent');
+});
+
+test('share-page re-verifies the committed bot chat before typing', async () => {
+  const f = shareFixture({ openResult: undefined });
+  await assert.rejects(f.run(), /did not open that chat/i);
+  assert.equal(f.evaluations.length, 0, 'the composer is never probed');
+  assert.deepEqual(f.cdp, [], 'nothing is typed or sent');
+});
+
+test('share-page re-verifies the committed bot chat immediately before Enter', async () => {
+  const f = shareFixture({ openResult: undefined, initialUrl: 'https://web.telegram.org/a/#123', moveAwayAfterInsert: true });
+  await assert.rejects(f.run(), /did not open that chat/i);
+  assert.ok(f.cdp.includes('Input.insertText'), 'the text was inserted while the right chat was open');
+  assert.equal(f.cdp.includes('Input.dispatchKeyEvent'), false, 'Enter is never sent after the chat changes');
+});
+
+test('a superseded bot open resolves skipped and lets the latest open proceed', async () => {
   const opened = [];
-  const enqueue = createTelegramOpenQueue(id => id === 'stall' ? new Promise(() => {}) : Promise.resolve(opened.push(id)), { timeoutMs: 20 });
+  const enqueue = createTelegramOpenQueue((id, token) => id === 'stall' ? new Promise(() => {}) : Promise.resolve(!token.aborted && opened.push(id)), { timeoutMs: 20 });
   const stalled = enqueue('stall');
   const followup = enqueue('followup');
-  await assert.rejects(stalled, /Telegram did not open in time/);
+  assert.deepEqual(await stalled, { skipped: true });
   await followup;
   assert.deepEqual(opened, ['followup']);
 });
@@ -126,19 +177,66 @@ test('a stalled bot open times out and lets the queued open proceed', async () =
 test('only the latest queued bot opens and opens stay one at a time', async () => {
   const opened = [];
   let active = 0, concurrent = false;
-  const enqueue = createTelegramOpenQueue(async id => {
+  const enqueue = createTelegramOpenQueue(async (id, token) => {
+    if (token.aborted) return;
     if (active) concurrent = true;
     active++;
-    await new Promise(resolve => setTimeout(resolve, 5));
+    await Promise.race([new Promise(resolve => setTimeout(resolve, 5)), token.promise]);
     active--;
-    opened.push(id);
+    if (!token.aborted) opened.push(id);
   }, { timeoutMs: 100 });
   const first = enqueue('one');
+  await new Promise(resolve => setTimeout(resolve, 0));
   const skipped = enqueue('two');
   const latest = enqueue('three');
+  assert.deepEqual(await first, { skipped: true });
   assert.deepEqual(await skipped, { skipped: true });
-  await first;
   await latest;
-  assert.deepEqual(opened, ['one', 'three']);
+  assert.deepEqual(opened, ['three']);
   assert.equal(concurrent, false);
+});
+
+
+test('a timed-out open receives an aborted token and records no later navigation step', async () => {
+  const events = [];
+  const step = (token, name) => { if (!token?.aborted) events.push(name); };
+  const enqueue = createTelegramOpenQueue(async (id, token) => {
+    step(token, `${id}:start`);
+    await new Promise(resolve => setTimeout(resolve, id === 'stall' ? 30 : 1));
+    step(token, `${id}:finish`);
+  }, { timeoutMs: 10, stop: () => events.push('stop') });
+  const stalled = enqueue('stall');
+  await assert.rejects(stalled, /Telegram did not open in time/);
+  const latest = enqueue('latest');
+  await latest;
+  assert.deepEqual(events, ['stall:start', 'stop', 'latest:start', 'latest:finish'], 'the aborted open takes no step after webContents.stop()');
+});
+
+test('a superseded in-flight open resolves skipped and is aborted before the latest open starts', async () => {
+  const events = [];
+  let firstToken;
+  const enqueue = createTelegramOpenQueue(async (id, token) => {
+    if (id === 'one') firstToken = token;
+    events.push(`${id}:start`);
+    await new Promise(resolve => setTimeout(resolve, id === 'one' ? 30 : 1));
+    if (!token?.aborted) events.push(`${id}:finish`);
+  }, { timeoutMs: 100, stop: () => events.push('stop') });
+  const first = enqueue('one');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const latest = enqueue('two');
+  assert.deepEqual(await first, { skipped: true });
+  assert.equal(firstToken?.aborted, true);
+  await latest;
+  assert.deepEqual(events, ['one:start', 'stop', 'two:start', 'two:finish']);
+});
+
+test('the latest open after a timeout starts only after the in-flight navigation is stopped', async () => {
+  const order = [];
+  const enqueue = createTelegramOpenQueue(id => {
+    order.push(`open:${id}`);
+    return id === 'stall' ? new Promise(() => {}) : Promise.resolve();
+  }, { timeoutMs: 10, stop: () => order.push('stop') });
+  await assert.rejects(enqueue('stall'), /Telegram did not open in time/);
+  await enqueue('latest');
+  assert.deepEqual(order, ['open:stall', 'stop', 'open:latest']);
 });

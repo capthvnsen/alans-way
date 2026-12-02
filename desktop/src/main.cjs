@@ -31,7 +31,7 @@ const cloudModel = require('./cloud-model.cjs');
 const { profileInventoryCommand } = require('./env-write.cjs');
 const { posixCommand } = require('./remote-shell.cjs');
 const cloudTelegram = require('./cloud-telegram.cjs');
-const { openUsernameScript, createTelegramOpenQueue } = require('./telegram-open.cjs');
+const { openUsernameScript, createTelegramOpenQueue, telegramChatIdFromUrl } = require('./telegram-open.cjs');
 const macUpdate = require('./mac-update.cjs');
 const setupCheck = require('./setup-check.cjs');
 const { createLog } = require('./main-log.cjs');
@@ -1216,12 +1216,13 @@ function createTab({ url = 'about:blank', filePath = '', openerId = '', botId = 
   });
   view.webContents.on('render-process-gone', () => {
     clearTimeout(unresponsiveTimer);
+    const wasUnresponsive = tab.unresponsive;
     clearUnresponsiveTab(tab);
     tab.documentStamp = (tab.documentStamp || 0) + 1;
     tab.recoveryUrl = tab.navigationUrl || view.webContents.getURL() || tab.requestedUrl;
     tab.navigationUrl = ''; tab.loading = false;
     tab.refs.clear(); tab.snapshotStamp = null; tab.scan = null; tab.lastRead = null; tab.generation++;
-    tab.error = tab.unresponsive ? TAB_UNRESPONSIVE_MESSAGE : 'This page stopped. Reload to reconnect.'; broadcast();
+    tab.error = wasUnresponsive ? TAB_UNRESPONSIVE_MESSAGE : 'This page stopped. Reload to reconnect.'; broadcast();
   });
   // Pages can close themselves (OAuth popups end with window.close()); once the
   // webContents is gone the tab is a zombie — route it through normal cleanup.
@@ -1631,23 +1632,42 @@ function trustSender(event) {
     if (!expected || event.senderFrame !== event.sender.mainFrame || !fileUrlMatches(event.sender.getURL(), expected)) throw new Error('untrusted');
   } catch { throw new Error('Untrusted workspace request.'); }
 }
-const enqueueTelegramOpen = createTelegramOpenQueue(openTelegramBot, { timeoutMs: 20000 });
+const enqueueTelegramOpen = createTelegramOpenQueue(openTelegramBot, { timeoutMs: 20000, stop: () => {
+  const wc = telegramView?.webContents;
+  if (wc && !wc.isDestroyed()) wc.stop();
+} });
+const telegramOpenReplaced = () => new Error('Telegram open was replaced.');
+function throwIfTelegramOpenAborted(token) {
+  if (token?.aborted) throw telegramOpenReplaced();
+}
+function raceTelegramOpenAbort(promise, token) {
+  if (!token) return promise;
+  return Promise.race([promise, token.promise.then(() => { throw telegramOpenReplaced(); })]);
+}
 async function openBot(id) {
   if (!prefs.bots.some((bot) => bot.id === id)) throw new Error('Select a verified Telegram bot.');
   selectAgent(id);
   savePreferences(); broadcast();
   return enqueueTelegramOpen(id);
 }
-async function openTelegramBot(id) {
-  const selected = await boundedJs(telegramView.webContents, `(() => {
-    const link = [...document.querySelectorAll('#LeftColumn a[href]')].find(el => el.hash?.slice(1).split('_')[0] === '${id}');
-    if (link) {
-      link.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
-      link.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
-      link.click(); return true;
-    } return false;
-  })()`, 5000).catch(() => false);
-  if (!selected) await openTelegramHash(id);
+async function openTelegramBot(id, token) {
+  throwIfTelegramOpenAborted(token);
+  let selected = false;
+  try {
+    selected = await raceTelegramOpenAbort(boundedJs(telegramView.webContents, `(() => {
+      const link = [...document.querySelectorAll('#LeftColumn a[href]')].find(el => el.hash?.slice(1).split('_')[0] === '${id}');
+      if (link) {
+        link.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+        link.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+        link.click(); return true;
+      } return false;
+    })()`, 5000), token);
+  } catch (error) {
+    throwIfTelegramOpenAborted(token);
+  }
+  throwIfTelegramOpenAborted(token);
+  if (!selected) await openTelegramHash(id, token);
+  throwIfTelegramOpenAborted(token);
 }
 let openingTelegramUsername = false;
 async function openTelegramUsername(username) {
@@ -1669,14 +1689,25 @@ async function openTelegramUsername(username) {
 }
 // Changing only the hash keeps Telegram's session loaded; a full reload is for
 // when the hash already matches and the page is stuck.
-async function openTelegramHash(hash) {
+async function openTelegramHash(hash, token) {
   const wc = telegramView.webContents, target = `${TELEGRAM}#${hash}`;
-  if (wc.getURL() === target) { wc.reload(); return; }
-  // If Telegram ignores the hash change (the open chat does not move), reload once.
-  const read = () => wc.executeJavaScript(`(document.querySelector('#MiddleColumn .MiddleHeader')?.textContent || '') + '|' + !!document.querySelector('#MiddleColumn .Composer')`);
-  // The baseline read goes out before the navigation so it sees the old chat.
-  watchChange({ read, delayMs: 1500, onStuck: () => { if (!wc.isDestroyed() && wc.getURL() === target) wc.reload(); } });
-  await signInGate.load(wc, target, { alive: () => telegramView?.webContents === wc });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    throwIfTelegramOpenAborted(token);
+    if (wc.getURL() === target) {
+      await raceTelegramOpenAbort(settleNavigation(wc, () => wc.reload()), token);
+      throwIfTelegramOpenAborted(token);
+    } else {
+      // If Telegram ignores the hash change (the open chat does not move), reload once.
+      const read = () => wc.executeJavaScript(`(document.querySelector('#MiddleColumn .MiddleHeader')?.textContent || '') + '|' + !!document.querySelector('#MiddleColumn .Composer')`);
+      // The baseline read goes out before the navigation so it sees the old chat.
+      watchChange({ read, delayMs: 1500, onStuck: () => { if (!token?.aborted && !wc.isDestroyed() && wc.getURL() === target) wc.reload(); } });
+      await raceTelegramOpenAbort(signInGate.load(wc, target, { alive: () => telegramView?.webContents === wc && !token?.aborted }), token);
+      throwIfTelegramOpenAborted(token);
+    }
+    if (wc.isDestroyed() || wc.getURL() === target) return;
+  }
+  // Best effort from here: the sign-in gate may hold the load until the user signs in, so not landing on the
+  // target is not an error for a plain selection. Anything that types into the chat checks the committed chat itself.
 }
 // The guest script narrates phases ("Updating agent plugins…"); fold them
 // into the VM's detail line so the popup shows what it is doing.
@@ -2411,8 +2442,15 @@ function registerIpc() {
         if (!prefs.selectedBotId) throw new Error('Select a bot in the sidebar first. That is who the page goes to.');
         if (!telegramView || telegramView.webContents.isDestroyed()) throw new Error('Telegram is not loaded.');
         const tg = telegramView.webContents;
-        const chatHash = new RegExp(`#${prefs.selectedBotId.replace(/\W/g, '')}(?:_|/|$)`);
-        if (!chatHash.test(tg.getURL())) await openBot(prefs.selectedBotId);
+        const intendedBotId = prefs.selectedBotId;
+        const assertIntendedChat = () => {
+          if (telegramChatIdFromUrl(tg.getURL()) !== intendedBotId) throw new Error('Telegram did not open that chat. Try again.');
+        };
+        if (telegramChatIdFromUrl(tg.getURL()) !== intendedBotId) {
+          const opened = await openBot(intendedBotId);
+          if (opened?.skipped) throw new Error('Telegram did not open that chat. Try again.');
+        }
+        assertIntendedChat();
         if (tg.isLoading()) throw new Error('Telegram is still loading. Try again in a moment.');
         let point = null;
         for (let i = 0; i < 16 && !point; i++) {
@@ -2435,7 +2473,9 @@ function registerIpc() {
         try {
           await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', buttons: 1, clickCount: 1 });
           await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', buttons: 1, clickCount: 1 });
+          assertIntendedChat();
           await send('Input.insertText', { text: `${title}\n${url}` });
+          assertIntendedChat();
           const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 };
           await send('Input.dispatchKeyEvent', { type: 'keyDown', ...enter });
           await send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });

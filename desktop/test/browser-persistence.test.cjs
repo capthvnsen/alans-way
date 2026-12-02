@@ -111,6 +111,21 @@ test('a popup opened while a bot controls a user tab is attributed to that bot t
   assert.equal(created.controller, 'agent');
 });
 
+
+test('a crash after an unresponsive renderer keeps the unresponsive recovery message', () => {
+  const { TAB_UNRESPONSIVE_MESSAGE, clearUnresponsiveTab } = require('../src/core.cjs');
+  const listeners = {};
+  const wc = { on: (name, fn) => { listeners[name] = fn; }, getURL: () => 'https://stopped.example/' };
+  const tab = { unresponsive: true, error: TAB_UNRESPONSIVE_MESSAGE, refs: new Set() };
+  const context = vm.createContext({
+    view: { webContents: wc }, tab, clearTimeout, clearUnresponsiveTab, TAB_UNRESPONSIVE_MESSAGE,
+    broadcast: () => { context.broadcasts++; }, broadcasts: 0,
+  });
+  vm.runInContext(`let unresponsiveTimer;\n${section("  view.webContents.on('render-process-gone', () => {", '  // Pages can close themselves')}`, context);
+  listeners['render-process-gone']();
+  assert.equal(tab.error, TAB_UNRESPONSIVE_MESSAGE);
+});
+
 test('same-name agent downloads reserve distinct paths until each download ends', () => {
   const { EventEmitter } = require('node:events');
   const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'agent-downloads-'));

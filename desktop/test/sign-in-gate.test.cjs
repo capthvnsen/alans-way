@@ -107,7 +107,7 @@ test('every page load that uses restored sign-ins goes through the gate', () => 
   assert.doesNotMatch(window, /telegramView\.webContents\.loadURL|telegramContents\.loadURL/, 'Telegram has no ungated first load');
   assert.match(source, /signInGate\.after\(startApi\);/, 'the local API (agent tab creation and navigation) does not listen before the gate opens');
   assert.doesNotMatch(source.replace('signInGate.after(startApi);', ''), /(?<!function )startApi\(\)/, 'nothing else starts the API');
-  assert.match(section('async function openTelegramHash(', '\n}'), /await signInGate\.load\(wc, target, \{ alive: \(\) => telegramView\?\.webContents === wc \}\);/, 'a chat opened during the wait replaces the first Telegram load');
+  assert.match(section('async function openTelegramHash(', '\n}'), /signInGate\.load\(wc, target, \{ alive: \(\) => telegramView\?\.webContents === wc && !token\?\.aborted \}\)/, 'a chat opened during the wait replaces the first Telegram load');
   assert.match(section("case 'navigate': {", "case 'history': {"), /await signInGate\.load\(tab\.view\.webContents, target, /, 'a navigation typed during the wait replaces the first load');
   assert.match(source, /await Promise\.race\(\[\(async \(\) => \{ await signInGate\.ready\(\); if \(isQuitting\) return; await extensionStore\.installStore\(\)/, 'extensions load after the gate, unless quitting');
 });
