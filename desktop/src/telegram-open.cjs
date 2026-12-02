@@ -123,7 +123,7 @@ function telegramChatIdFromUrl(url) {
   return match[1];
 }
 
-function createTelegramOpenQueue(open, { timeoutMs = 20000, stop = () => {} } = {}) {
+function createTelegramOpenQueue(open, { timeoutMs = 20000, cancellationGraceMs = 1500, stop = () => {} } = {}) {
   let draining = false, queued = null, current = null;
   const createToken = () => {
     let release;
@@ -141,31 +141,51 @@ function createTelegramOpenQueue(open, { timeoutMs = 20000, stop = () => {} } = 
     job.token.abort(reason);
     try { stop(job.id, job.token); } catch {}
   };
-  const bounded = job => new Promise((resolve, reject) => {
-    let done = false;
-    const finish = (settle, value) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      settle(value);
-    };
-    const timer = setTimeout(() => {
-      abort(job, 'timeout');
-      finish(reject, new Error('Telegram did not open in time. Try again.'));
-    }, timeoutMs);
-    timer.unref?.();
-    job.token.promise.then(() => {
-      if (job.token.reason === 'superseded') finish(resolve, { skipped: true });
+  const bounded = job => {
+    const underlying = Promise.resolve().then(() => job.token.aborted ? undefined : open(job.id, job.token));
+    job.ready = new Promise(resolve => {
+      let ready = false, graceTimer = null;
+      const finish = () => {
+        if (ready) return;
+        ready = true;
+        clearTimeout(graceTimer);
+        resolve();
+      };
+      const grace = () => {
+        if (ready || graceTimer) return;
+        graceTimer = setTimeout(finish, cancellationGraceMs);
+        graceTimer.unref?.();
+      };
+      underlying.then(finish, finish);
+      job.token.promise.then(grace);
+      if (job.token.aborted) grace();
     });
-    if (job.token.aborted) return finish(resolve, { skipped: true });
-    Promise.resolve().then(() => job.token.aborted ? undefined : open(job.id, job.token)).then(
-      result => finish(resolve, job.token.aborted ? { skipped: true } : result),
-      error => {
-        if (job.token.aborted && job.token.reason === 'superseded') finish(resolve, { skipped: true });
-        else finish(reject, error);
-      },
-    );
-  });
+    return new Promise((resolve, reject) => {
+      let done = false;
+      const finish = (settle, value) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        settle(value);
+      };
+      const timer = setTimeout(() => {
+        abort(job, 'timeout');
+        finish(reject, new Error('Telegram did not open in time. Try again.'));
+      }, timeoutMs);
+      timer.unref?.();
+      job.token.promise.then(() => {
+        if (job.token.reason === 'superseded') finish(resolve, { skipped: true });
+      });
+      if (job.token.aborted) return finish(resolve, { skipped: true });
+      underlying.then(
+        result => finish(resolve, job.token.aborted ? { skipped: true } : result),
+        error => {
+          if (job.token.aborted && job.token.reason === 'superseded') finish(resolve, { skipped: true });
+          else finish(reject, error);
+        },
+      );
+    });
+  };
   const drain = async () => {
     if (draining) return;
     draining = true;
@@ -176,7 +196,10 @@ function createTelegramOpenQueue(open, { timeoutMs = 20000, stop = () => {} } = 
         current = job;
         try { job.resolve(await bounded(job)); }
         catch (error) { job.reject(error); }
-        finally { if (current === job) current = null; }
+        finally {
+          await job.ready;
+          if (current === job) current = null;
+        }
       }
     } finally { draining = false; }
   };

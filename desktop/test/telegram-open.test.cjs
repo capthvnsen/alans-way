@@ -284,3 +284,39 @@ test('the latest open after a timeout starts only after the in-flight navigation
   await enqueue('latest');
   assert.deepEqual(order, ['open:stall', 'stop', 'open:latest']);
 });
+
+test('a superseded open finishes before the next underlying open starts', async () => {
+  const events = [];
+  let finishFirst;
+  const enqueue = createTelegramOpenQueue(id => {
+    events.push(`${id}:start`);
+    if (id === 'one') return new Promise(resolve => { finishFirst = () => { events.push('one:end'); resolve(); }; });
+    events.push(`${id}:end`);
+    return Promise.resolve();
+  }, { timeoutMs: 100, cancellationGraceMs: 200, stop: () => events.push('stop') });
+  const first = enqueue('one');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const second = enqueue('two');
+  assert.deepEqual(await first, { skipped: true });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(events, ['one:start', 'stop'], 'the replacement must not overlap the first navigation');
+  finishFirst();
+  await second;
+  assert.deepEqual(events, ['one:start', 'stop', 'one:end', 'two:start', 'two:end']);
+});
+
+test('the cancellation grace starts the next open when the prior open never settles', async () => {
+  const events = [];
+  const enqueue = createTelegramOpenQueue(id => {
+    events.push(`${id}:start`);
+    return id === 'one' ? new Promise(() => {}) : Promise.resolve();
+  }, { timeoutMs: 100, cancellationGraceMs: 40, stop: () => events.push('stop') });
+  const first = enqueue('one');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const second = enqueue('two');
+  assert.deepEqual(await first, { skipped: true });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(events, ['one:start', 'stop'], 'the grace must elapse before replacing a navigation that ignores abort');
+  await second;
+  assert.deepEqual(events, ['one:start', 'stop', 'two:start']);
+});

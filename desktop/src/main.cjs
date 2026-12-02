@@ -1633,7 +1633,7 @@ function trustSender(event) {
     if (!expected || event.senderFrame !== event.sender.mainFrame || !fileUrlMatches(event.sender.getURL(), expected)) throw new Error('untrusted');
   } catch { throw new Error('Untrusted workspace request.'); }
 }
-const enqueueTelegramOpen = createTelegramOpenQueue(openTelegramBot, { timeoutMs: 20000, stop: () => {
+const enqueueTelegramOpen = createTelegramOpenQueue(openTelegramBot, { timeoutMs: 20000, cancellationGraceMs: 1500, stop: () => {
   const wc = telegramView?.webContents;
   if (wc && !wc.isDestroyed()) wc.stop();
 } });
