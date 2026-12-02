@@ -1631,23 +1631,42 @@ function trustSender(event) {
     if (!expected || event.senderFrame !== event.sender.mainFrame || !fileUrlMatches(event.sender.getURL(), expected)) throw new Error('untrusted');
   } catch { throw new Error('Untrusted workspace request.'); }
 }
-const enqueueTelegramOpen = createTelegramOpenQueue(openTelegramBot, { timeoutMs: 20000 });
+const enqueueTelegramOpen = createTelegramOpenQueue(openTelegramBot, { timeoutMs: 20000, stop: () => {
+  const wc = telegramView?.webContents;
+  if (wc && !wc.isDestroyed()) wc.stop();
+} });
+const telegramOpenReplaced = () => new Error('Telegram open was replaced.');
+function throwIfTelegramOpenAborted(token) {
+  if (token?.aborted) throw telegramOpenReplaced();
+}
+function raceTelegramOpenAbort(promise, token) {
+  if (!token) return promise;
+  return Promise.race([promise, token.promise.then(() => { throw telegramOpenReplaced(); })]);
+}
 async function openBot(id) {
   if (!prefs.bots.some((bot) => bot.id === id)) throw new Error('Select a verified Telegram bot.');
   selectAgent(id);
   savePreferences(); broadcast();
   return enqueueTelegramOpen(id);
 }
-async function openTelegramBot(id) {
-  const selected = await boundedJs(telegramView.webContents, `(() => {
-    const link = [...document.querySelectorAll('#LeftColumn a[href]')].find(el => el.hash?.slice(1).split('_')[0] === '${id}');
-    if (link) {
-      link.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
-      link.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
-      link.click(); return true;
-    } return false;
-  })()`, 5000).catch(() => false);
-  if (!selected) await openTelegramHash(id);
+async function openTelegramBot(id, token) {
+  throwIfTelegramOpenAborted(token);
+  let selected = false;
+  try {
+    selected = await raceTelegramOpenAbort(boundedJs(telegramView.webContents, `(() => {
+      const link = [...document.querySelectorAll('#LeftColumn a[href]')].find(el => el.hash?.slice(1).split('_')[0] === '${id}');
+      if (link) {
+        link.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+        link.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+        link.click(); return true;
+      } return false;
+    })()`, 5000), token);
+  } catch (error) {
+    throwIfTelegramOpenAborted(token);
+  }
+  throwIfTelegramOpenAborted(token);
+  if (!selected) await openTelegramHash(id, token);
+  throwIfTelegramOpenAborted(token);
 }
 let openingTelegramUsername = false;
 async function openTelegramUsername(username) {
@@ -1669,14 +1688,24 @@ async function openTelegramUsername(username) {
 }
 // Changing only the hash keeps Telegram's session loaded; a full reload is for
 // when the hash already matches and the page is stuck.
-async function openTelegramHash(hash) {
+async function openTelegramHash(hash, token) {
   const wc = telegramView.webContents, target = `${TELEGRAM}#${hash}`;
-  if (wc.getURL() === target) { wc.reload(); return; }
-  // If Telegram ignores the hash change (the open chat does not move), reload once.
-  const read = () => wc.executeJavaScript(`(document.querySelector('#MiddleColumn .MiddleHeader')?.textContent || '') + '|' + !!document.querySelector('#MiddleColumn .Composer')`);
-  // The baseline read goes out before the navigation so it sees the old chat.
-  watchChange({ read, delayMs: 1500, onStuck: () => { if (!wc.isDestroyed() && wc.getURL() === target) wc.reload(); } });
-  await signInGate.load(wc, target, { alive: () => telegramView?.webContents === wc });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    throwIfTelegramOpenAborted(token);
+    if (wc.getURL() === target) {
+      await raceTelegramOpenAbort(settleNavigation(wc, () => wc.reload()), token);
+      throwIfTelegramOpenAborted(token);
+    } else {
+      // If Telegram ignores the hash change (the open chat does not move), reload once.
+      const read = () => wc.executeJavaScript(`(document.querySelector('#MiddleColumn .MiddleHeader')?.textContent || '') + '|' + !!document.querySelector('#MiddleColumn .Composer')`);
+      // The baseline read goes out before the navigation so it sees the old chat.
+      watchChange({ read, delayMs: 1500, onStuck: () => { if (!token?.aborted && !wc.isDestroyed() && wc.getURL() === target) wc.reload(); } });
+      await raceTelegramOpenAbort(signInGate.load(wc, target, { alive: () => telegramView?.webContents === wc && !token?.aborted }), token);
+      throwIfTelegramOpenAborted(token);
+    }
+    if (wc.isDestroyed() || wc.getURL() === target) return;
+  }
+  throw new Error('Telegram did not open that chat. Try again.');
 }
 // The guest script narrates phases ("Updating agent plugins…"); fold them
 // into the VM's detail line so the popup shows what it is doing.
