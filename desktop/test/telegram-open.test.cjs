@@ -145,7 +145,7 @@ function shareFixture({
   moveRenderedAwayAfterInsert = false,
   becomeReadyAfter = 0,
 } = {}) {
-  const cdp = [], evaluations = [];
+  const cdp = [], evaluations = [], actions = [];
   let url = initialUrl, attached = false, probes = 0, focused = true, cleared = 0;
   let peer = renderedPeer ?? telegramChatIdFromUrl(initialUrl);
   const tab = { view: { webContents: { getURL: () => 'https://example.com/article', getTitle: () => 'Example article' } } };
@@ -156,6 +156,7 @@ function shareFixture({
     executeJavaScript: async script => {
       evaluations.push(script);
       if (telegramRenderedChatScript && script === telegramRenderedChatScript()) {
+        actions.push('probe');
         probes++;
         if (becomeReadyAfter && probes >= becomeReadyAfter) peer = '123';
         return { peerId: peer, hasComposer: true, point: { x: 10, y: 10 }, composerFocused: focused };
@@ -169,6 +170,7 @@ function shareFixture({
       detach: () => { attached = false; },
       sendCommand: async (method) => {
         cdp.push(method);
+        actions.push(method);
         if (method === 'Input.insertText' && moveAwayAfterInsert) {
           url = 'https://web.telegram.org/a/#999';
           peer = '999';
@@ -184,7 +186,7 @@ function shareFixture({
     telegramRenderedChatScript, clearTelegramComposerScript, SHARE_CHAT_PROBE_MS: 300,
     withTimeout: promise => promise, CDP_COMMAND_MS: 1000, setTimeout,
   });
-  return { run, cdp, evaluations, probes: () => probes, cleared: () => cleared };
+  return { run, cdp, evaluations, actions, probes: () => probes, cleared: () => cleared };
 }
 
 test('share-page treats a skipped bot open as failure and never types into the open chat', async () => {
@@ -217,7 +219,8 @@ test('share-page does not type when the hash names bot A but bot B is rendered',
 test('share-page waits for the intended chat to render and sends once to it', async () => {
   const f = shareFixture({ initialUrl: 'https://web.telegram.org/a/#123', renderedPeer: '999', becomeReadyAfter: 2 });
   await f.run();
-  assert.ok(f.probes() >= 2, 'the rendered peer is probed until it changes');
+  const firstMouse = f.actions.indexOf('Input.dispatchMouseEvent');
+  assert.ok(f.actions.slice(0, firstMouse).filter(action => action === 'probe').length >= 2, 'the click waits for the rendered peer to change');
   assert.deepEqual(f.cdp, [
     'Input.dispatchMouseEvent', 'Input.dispatchMouseEvent', 'Input.insertText',
     'Input.dispatchKeyEvent', 'Input.dispatchKeyEvent',
