@@ -208,6 +208,7 @@ test('share-page re-verifies the committed bot chat immediately before Enter', a
   await assert.rejects(f.run(), /did not open that chat/i);
   assert.ok(f.cdp.includes('Input.insertText'), 'the text was inserted while the right chat was open');
   assert.equal(f.cdp.includes('Input.dispatchKeyEvent'), false, 'Enter is never sent after the chat changes');
+  assert.equal(f.cleared(), 1, 'the unsent insertion is undone even when the hash has already moved');
 });
 
 test('share-page does not type when the hash names bot A but bot B is rendered', async () => {

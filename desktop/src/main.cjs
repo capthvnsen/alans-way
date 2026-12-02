@@ -2488,13 +2488,11 @@ function registerIpc() {
         try {
           await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', buttons: 1, clickCount: 1 });
           await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', buttons: 1, clickCount: 1 });
-          assertIntendedChat();
           const beforeInsert = await readRenderedChat();
-          if (!focusedTargetState(beforeInsert)) throw chatError();
+          if (telegramChatIdFromUrl(tg.getURL()) !== intendedBotId || !focusedTargetState(beforeInsert)) throw chatError();
           await send('Input.insertText', { text: `${title}\n${url}` });
-          assertIntendedChat();
           const beforeEnter = await readRenderedChat();
-          if (!focusedTargetState(beforeEnter)) {
+          if (telegramChatIdFromUrl(tg.getURL()) !== intendedBotId || !focusedTargetState(beforeEnter)) {
             let cleared = false;
             if (beforeEnter?.peerId && beforeEnter.peerId !== intendedBotId) {
               cleared = await tg.executeJavaScript(clearTelegramComposerScript()).catch(() => false);
@@ -2504,7 +2502,6 @@ function registerIpc() {
             }
             throw chatError();
           }
-          assertIntendedChat();
           const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 };
           await send('Input.dispatchKeyEvent', { type: 'keyDown', ...enter });
           await send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
