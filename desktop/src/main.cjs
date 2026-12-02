@@ -1706,7 +1706,8 @@ async function openTelegramHash(hash, token) {
     }
     if (wc.isDestroyed() || wc.getURL() === target) return;
   }
-  throw new Error('Telegram did not open that chat. Try again.');
+  // Best effort from here: the sign-in gate may hold the load until the user signs in, so not landing on the
+  // target is not an error for a plain selection. Anything that types into the chat checks the committed chat itself.
 }
 // The guest script narrates phases ("Updating agent plugins…"); fold them
 // into the VM's detail line so the popup shows what it is doing.
