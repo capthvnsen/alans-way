@@ -208,6 +208,30 @@ test('share-page re-verifies the committed bot chat immediately before Enter', a
   assert.equal(f.cdp.includes('Input.dispatchKeyEvent'), false, 'Enter is never sent after the chat changes');
 });
 
+test('share-page does not type when the hash names bot A but bot B is rendered', async () => {
+  const f = shareFixture({ initialUrl: 'https://web.telegram.org/a/#123', renderedPeer: '999' });
+  await assert.rejects(f.run(), /did not open that chat/i);
+  assert.deepEqual(f.cdp, [], 'nothing is clicked, typed or sent');
+});
+
+test('share-page waits for the intended chat to render and sends once to it', async () => {
+  const f = shareFixture({ initialUrl: 'https://web.telegram.org/a/#123', renderedPeer: '999', becomeReadyAfter: 2 });
+  await f.run();
+  assert.ok(f.probes() >= 2, 'the rendered peer is probed until it changes');
+  assert.deepEqual(f.cdp, [
+    'Input.dispatchMouseEvent', 'Input.dispatchMouseEvent', 'Input.insertText',
+    'Input.dispatchKeyEvent', 'Input.dispatchKeyEvent',
+  ]);
+});
+
+test('share-page does not send Enter when only the rendered peer changes after insert', async () => {
+  const f = shareFixture({ initialUrl: 'https://web.telegram.org/a/#123', moveRenderedAwayAfterInsert: true });
+  await assert.rejects(f.run(), /did not open that chat/i);
+  assert.ok(f.cdp.includes('Input.insertText'), 'the text was inserted while the right chat was open');
+  assert.equal(f.cdp.includes('Input.dispatchKeyEvent'), false, 'Enter is never sent after the rendered chat changes');
+  assert.equal(f.cleared(), 1, 'the unsent insertion is undone when focus still allows it');
+});
+
 function hashFixture({ initialUrl = 'https://web.telegram.org/a/#123', rendered = {} } = {}) {
   const events = [];
   let url = initialUrl;
