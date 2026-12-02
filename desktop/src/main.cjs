@@ -1641,9 +1641,14 @@ const telegramOpenReplaced = () => new Error('Telegram open was replaced.');
 function throwIfTelegramOpenAborted(token) {
   if (token?.aborted) throw telegramOpenReplaced();
 }
-function raceTelegramOpenAbort(promise, token) {
+async function raceTelegramOpenAbort(promise, token) {
   if (!token) return promise;
-  return Promise.race([promise, token.promise.then(() => { throw telegramOpenReplaced(); })]);
+  try {
+    return await Promise.race([promise, token.promise.then(() => { throw telegramOpenReplaced(); })]);
+  } catch (error) {
+    if (token.aborted) await promise.catch(() => {});
+    throw error;
+  }
 }
 async function openBot(id) {
   if (!prefs.bots.some((bot) => bot.id === id)) throw new Error('Select a verified Telegram bot.');

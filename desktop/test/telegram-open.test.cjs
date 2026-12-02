@@ -271,6 +271,24 @@ test('openTelegramHash reloads a same-URL chat that is not rendered', async () =
   assert.ok(f.events.includes('reload'), 'the genuinely stuck chat still reloads');
 });
 
+test('an abort race stays open until the in-flight Telegram work settles', async () => {
+  const raceSource = source.slice(source.indexOf('async function raceTelegramOpenAbort'), source.indexOf('async function openBot'));
+  const raceTelegramOpenAbort = vm.runInNewContext(`(telegramOpenReplaced => { ${raceSource}; return raceTelegramOpenAbort; })`)(() => new Error('Telegram open was replaced.'));
+  let releaseAbort, finishWork;
+  const token = { aborted: false, promise: new Promise(resolve => { releaseAbort = resolve; }) };
+  const work = new Promise(resolve => { finishWork = resolve; });
+  const raced = raceTelegramOpenAbort(work, token);
+  let settled = false;
+  raced.then(() => { settled = true; }, () => { settled = true; });
+  token.aborted = true;
+  releaseAbort();
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(settled, false, 'aborting the waiter must not pretend the in-flight work is done');
+  finishWork();
+  await assert.rejects(raced, /replaced/);
+  assert.equal(settled, true);
+});
+
 test('a superseded bot open resolves skipped and lets the latest open proceed', async () => {
   const opened = [];
   const enqueue = createTelegramOpenQueue((id, token) => id === 'stall' ? new Promise(() => {}) : Promise.resolve(!token.aborted && opened.push(id)), { timeoutMs: 20 });
