@@ -1,9 +1,41 @@
 'use strict';
 
+function readRenderedTelegramChat() {
+  const middle = document.querySelector('#MiddleColumn');
+  const peerId = middle?.querySelector('.MiddleHeader [data-peer-id]')?.getAttribute('data-peer-id') || '';
+  const composer = middle?.querySelector('#editable-message-text') || middle?.querySelector('.Composer [contenteditable="true"]') || middle?.querySelector('[contenteditable="true"]');
+  let hasComposer = false, point = null, composerFocused = false;
+  if (composer) {
+    const rect = composer.getBoundingClientRect();
+    const style = window.getComputedStyle(composer);
+    hasComposer = rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+    if (hasComposer) {
+      point = { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+      composerFocused = document.activeElement === composer || composer.contains(document.activeElement);
+    }
+  }
+  return { peerId, hasComposer, point, composerFocused };
+}
+
+function telegramRenderedChatScript() {
+  return `(${readRenderedTelegramChat.toString()})()`;
+}
+
+function clearFocusedTelegramComposer() {
+  const middle = document.querySelector('#MiddleColumn');
+  const active = document.activeElement;
+  if (!middle || !active || !middle.contains(active) || active.isContentEditable !== true) return false;
+  try { return document.execCommand('undo') === true; } catch { return false; }
+}
+
+function clearTelegramComposerScript() {
+  return `(${clearFocusedTelegramComposer.toString()})()`;
+}
+
 // Web A captures tgaddr at startup, not as an in-page username router. Use
 // its native search to resolve accounts absent from the local chat list.
 // This function is serialized into the Telegram page; keep it self-contained.
-async function resolveUsername(username, timeoutMs) {
+async function resolveUsername(username, timeoutMs, readRenderedChat) {
   const deadline = Date.now() + timeoutMs;
   const pause = () => new Promise(resolve => setTimeout(resolve, 100));
   const matches = user => (user?.usernames || []).some(item => item.isActive && item.username?.toLowerCase() === username.toLowerCase()) ||
@@ -68,11 +100,11 @@ async function resolveUsername(username, timeoutMs) {
       const correctChat = location.hash.slice(1).split('_')[0] === bot.id;
       // The hash changes before Web A replaces the previous chat. Its header
       // avatar carries the rendered peer ID; display names are not identity.
-      const header = document.querySelector('#MiddleColumn .MiddleHeader [data-peer-id="' + bot.id + '"]');
+      const rendered = readRenderedChat();
       // A new bot has a primary footer action (Start) in place of a Composer.
       // Do not click it: opening a chat must leave first contact to the user.
       const control = document.querySelector('#MiddleColumn .Composer, #MiddleColumn button.Button.primary.fluid:not(:disabled)');
-      if (correctChat && header && control) return { ok: true, bot };
+      if (correctChat && rendered.peerId === bot.id && control) return { ok: true, bot };
       await pause();
     }
     throw Error(`Telegram could not open @${username}. Check the username and connection, then try again.`);
@@ -84,11 +116,14 @@ async function resolveUsername(username, timeoutMs) {
 }
 
 function telegramChatIdFromUrl(url) {
-  const hash = String(url || '').split('#')[1] || '';
-  return /^(\d{1,20})(?:_|\/|$)/.exec(hash)?.[1] || '';
+  let hash = '';
+  try { hash = new URL(String(url || '')).hash.slice(1); } catch { return ''; }
+  const match = /^(\d{1,20})(?:[_\/]\d+)?$/.exec(hash);
+  if (!match || (match[1].length > 1 && match[1].startsWith('0'))) return '';
+  return match[1];
 }
 
-function createTelegramOpenQueue(open, { timeoutMs = 20000, stop = () => {} } = {}) {
+function createTelegramOpenQueue(open, { timeoutMs = 20000, cancellationGraceMs = 1500, stop = () => {} } = {}) {
   let draining = false, queued = null, current = null;
   const createToken = () => {
     let release;
@@ -106,31 +141,51 @@ function createTelegramOpenQueue(open, { timeoutMs = 20000, stop = () => {} } = 
     job.token.abort(reason);
     try { stop(job.id, job.token); } catch {}
   };
-  const bounded = job => new Promise((resolve, reject) => {
-    let done = false;
-    const finish = (settle, value) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      settle(value);
-    };
-    const timer = setTimeout(() => {
-      abort(job, 'timeout');
-      finish(reject, new Error('Telegram did not open in time. Try again.'));
-    }, timeoutMs);
-    timer.unref?.();
-    job.token.promise.then(() => {
-      if (job.token.reason === 'superseded') finish(resolve, { skipped: true });
+  const bounded = job => {
+    const underlying = Promise.resolve().then(() => job.token.aborted ? undefined : open(job.id, job.token));
+    job.ready = new Promise(resolve => {
+      let ready = false, graceTimer = null;
+      const finish = () => {
+        if (ready) return;
+        ready = true;
+        clearTimeout(graceTimer);
+        resolve();
+      };
+      const grace = () => {
+        if (ready || graceTimer) return;
+        graceTimer = setTimeout(finish, cancellationGraceMs);
+        graceTimer.unref?.();
+      };
+      underlying.then(finish, finish);
+      job.token.promise.then(grace);
+      if (job.token.aborted) grace();
     });
-    if (job.token.aborted) return finish(resolve, { skipped: true });
-    Promise.resolve().then(() => job.token.aborted ? undefined : open(job.id, job.token)).then(
-      result => finish(resolve, job.token.aborted ? { skipped: true } : result),
-      error => {
-        if (job.token.aborted && job.token.reason === 'superseded') finish(resolve, { skipped: true });
-        else finish(reject, error);
-      },
-    );
-  });
+    return new Promise((resolve, reject) => {
+      let done = false;
+      const finish = (settle, value) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        settle(value);
+      };
+      const timer = setTimeout(() => {
+        abort(job, 'timeout');
+        finish(reject, new Error('Telegram did not open in time. Try again.'));
+      }, timeoutMs);
+      timer.unref?.();
+      job.token.promise.then(() => {
+        if (job.token.reason === 'superseded') finish(resolve, { skipped: true });
+      });
+      if (job.token.aborted) return finish(resolve, { skipped: true });
+      underlying.then(
+        result => finish(resolve, job.token.aborted ? { skipped: true } : result),
+        error => {
+          if (job.token.aborted && job.token.reason === 'superseded') finish(resolve, { skipped: true });
+          else finish(reject, error);
+        },
+      );
+    });
+  };
   const drain = async () => {
     if (draining) return;
     draining = true;
@@ -141,7 +196,10 @@ function createTelegramOpenQueue(open, { timeoutMs = 20000, stop = () => {} } = 
         current = job;
         try { job.resolve(await bounded(job)); }
         catch (error) { job.reject(error); }
-        finally { if (current === job) current = null; }
+        finally {
+          await job.ready;
+          if (current === job) current = null;
+        }
       }
     } finally { draining = false; }
   };
@@ -157,7 +215,7 @@ function createTelegramOpenQueue(open, { timeoutMs = 20000, stop = () => {} } = 
 }
 
 function openUsernameScript(username, timeoutMs = 15000) {
-  return `(${resolveUsername.toString()})(${JSON.stringify(username)}, ${JSON.stringify(timeoutMs)})`;
+  return `(${resolveUsername.toString()})(${JSON.stringify(username)}, ${JSON.stringify(timeoutMs)}, ${readRenderedTelegramChat.toString()})`;
 }
 
-module.exports = { openUsernameScript, createTelegramOpenQueue, telegramChatIdFromUrl };
+module.exports = { openUsernameScript, createTelegramOpenQueue, telegramChatIdFromUrl, telegramRenderedChatScript, clearTelegramComposerScript };

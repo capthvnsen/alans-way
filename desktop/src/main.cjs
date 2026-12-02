@@ -31,7 +31,7 @@ const cloudModel = require('./cloud-model.cjs');
 const { profileInventoryCommand } = require('./env-write.cjs');
 const { posixCommand } = require('./remote-shell.cjs');
 const cloudTelegram = require('./cloud-telegram.cjs');
-const { openUsernameScript, createTelegramOpenQueue, telegramChatIdFromUrl } = require('./telegram-open.cjs');
+const { openUsernameScript, createTelegramOpenQueue, telegramChatIdFromUrl, telegramRenderedChatScript, clearTelegramComposerScript } = require('./telegram-open.cjs');
 const macUpdate = require('./mac-update.cjs');
 const setupCheck = require('./setup-check.cjs');
 const { createLog } = require('./main-log.cjs');
@@ -212,6 +212,7 @@ const QUIT_SAVE_MS = 8000, QUIT_CLOSE_MS = 8000;
 const BROWSER_RESTORE_WAIT_MS = 5000;
 // What one queued tab task may hold the tab's queue for. An action may run a 50s batch plus a 30s wait, and the connector gives up at 90s.
 const TAB_ACTION_MS = 100000, TAB_READ_MS = 45000, CAPTURE_MS = 20000, CDP_COMMAND_MS = 15000;
+const SHARE_CHAT_PROBE_MS = 4000;
 const NAVIGATE_PARSE_MS = 3000;
 const OPEN_PARSE_MS = 8000;
 // A snapshot waits this long for a still-parsing document; the wait ends at DOMContentLoaded.
@@ -1632,7 +1633,7 @@ function trustSender(event) {
     if (!expected || event.senderFrame !== event.sender.mainFrame || !fileUrlMatches(event.sender.getURL(), expected)) throw new Error('untrusted');
   } catch { throw new Error('Untrusted workspace request.'); }
 }
-const enqueueTelegramOpen = createTelegramOpenQueue(openTelegramBot, { timeoutMs: 20000, stop: () => {
+const enqueueTelegramOpen = createTelegramOpenQueue(openTelegramBot, { timeoutMs: 20000, cancellationGraceMs: 1500, stop: () => {
   const wc = telegramView?.webContents;
   if (wc && !wc.isDestroyed()) wc.stop();
 } });
@@ -1640,9 +1641,14 @@ const telegramOpenReplaced = () => new Error('Telegram open was replaced.');
 function throwIfTelegramOpenAborted(token) {
   if (token?.aborted) throw telegramOpenReplaced();
 }
-function raceTelegramOpenAbort(promise, token) {
+async function raceTelegramOpenAbort(promise, token) {
   if (!token) return promise;
-  return Promise.race([promise, token.promise.then(() => { throw telegramOpenReplaced(); })]);
+  try {
+    return await Promise.race([promise, token.promise.then(() => { throw telegramOpenReplaced(); })]);
+  } catch (error) {
+    if (token.aborted) await promise.catch(() => {});
+    throw error;
+  }
 }
 async function openBot(id) {
   if (!prefs.bots.some((bot) => bot.id === id)) throw new Error('Select a verified Telegram bot.');
@@ -1694,11 +1700,19 @@ async function openTelegramHash(hash, token) {
   for (let attempt = 0; attempt < 2; attempt++) {
     throwIfTelegramOpenAborted(token);
     if (wc.getURL() === target) {
+      let rendered = null;
+      try {
+        rendered = await raceTelegramOpenAbort(boundedJs(wc, telegramRenderedChatScript(), 1000), token);
+      } catch (error) {
+        throwIfTelegramOpenAborted(token);
+      }
+      throwIfTelegramOpenAborted(token);
+      if (rendered?.peerId === hash && rendered.hasComposer === true) return;
       await raceTelegramOpenAbort(settleNavigation(wc, () => wc.reload()), token);
       throwIfTelegramOpenAborted(token);
     } else {
       // If Telegram ignores the hash change (the open chat does not move), reload once.
-      const read = () => wc.executeJavaScript(`(document.querySelector('#MiddleColumn .MiddleHeader')?.textContent || '') + '|' + !!document.querySelector('#MiddleColumn .Composer')`);
+      const read = async () => JSON.stringify(await wc.executeJavaScript(telegramRenderedChatScript()));
       // The baseline read goes out before the navigation so it sees the old chat.
       watchChange({ read, delayMs: 1500, onStuck: () => { if (!token?.aborted && !wc.isDestroyed() && wc.getURL() === target) wc.reload(); } });
       await raceTelegramOpenAbort(signInGate.load(wc, target, { alive: () => telegramView?.webContents === wc && !token?.aborted }), token);
@@ -2443,39 +2457,56 @@ function registerIpc() {
         if (!telegramView || telegramView.webContents.isDestroyed()) throw new Error('Telegram is not loaded.');
         const tg = telegramView.webContents;
         const intendedBotId = prefs.selectedBotId;
+        const chatError = () => new Error('Telegram did not open that chat. Try again.');
         const assertIntendedChat = () => {
-          if (telegramChatIdFromUrl(tg.getURL()) !== intendedBotId) throw new Error('Telegram did not open that chat. Try again.');
+          if (telegramChatIdFromUrl(tg.getURL()) !== intendedBotId) throw chatError();
         };
         if (telegramChatIdFromUrl(tg.getURL()) !== intendedBotId) {
           const opened = await openBot(intendedBotId);
-          if (opened?.skipped) throw new Error('Telegram did not open that chat. Try again.');
+          if (opened?.skipped) throw chatError();
         }
         assertIntendedChat();
         if (tg.isLoading()) throw new Error('Telegram is still loading. Try again in a moment.');
-        let point = null;
-        for (let i = 0; i < 16 && !point; i++) {
-          // A stopped or never-committed page can leave executeJavaScript pending
-          // forever; bound the probe so the button reports instead of hanging.
-          point = await Promise.race([
-            tg.executeJavaScript(`(() => {
-              const el = document.querySelector('#editable-message-text') || document.querySelector('.Composer [contenteditable="true"], #MiddleColumn [contenteditable="true"]');
-              if (!el || !el.offsetParent) return null;
-              const r = el.getBoundingClientRect();
-              return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
-            })()`).catch(() => null),
-            new Promise(resolve => setTimeout(() => resolve(null), 3000)),
-          ]);
-          if (!point) await new Promise(resolve => setTimeout(resolve, 250));
+        const targetState = state => {
+          const point = state?.point;
+          return state?.peerId === intendedBotId && state?.hasComposer === true && point &&
+            Number.isFinite(point.x) && Number.isFinite(point.y);
+        };
+        const focusedTargetState = state => targetState(state) && state.composerFocused === true;
+        const readRenderedChat = (timeoutMs = 1000) => Promise.race([
+          tg.executeJavaScript(telegramRenderedChatScript()).catch(() => null),
+          new Promise(resolve => setTimeout(() => resolve(null), timeoutMs)),
+        ]);
+        const deadline = Date.now() + SHARE_CHAT_PROBE_MS;
+        let rendered = null;
+        while (Date.now() < deadline) {
+          rendered = await readRenderedChat(Math.max(1, Math.min(500, deadline - Date.now())));
+          if (targetState(rendered)) break;
+          rendered = null;
+          const remaining = deadline - Date.now();
+          if (remaining > 0) await new Promise(resolve => setTimeout(resolve, Math.min(250, remaining)));
         }
-        if (!point) throw new Error('The bot chat opened but no message box appeared.');
+        if (!targetState(rendered)) throw chatError();
+        const point = rendered.point;
         if (!tg.debugger.isAttached()) tg.debugger.attach('1.3');
         const send = (method, params) => withTimeout(tg.debugger.sendCommand(method, params), CDP_COMMAND_MS);
         try {
           await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', buttons: 1, clickCount: 1 });
           await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', buttons: 1, clickCount: 1 });
-          assertIntendedChat();
+          const beforeInsert = await readRenderedChat();
+          if (telegramChatIdFromUrl(tg.getURL()) !== intendedBotId || !focusedTargetState(beforeInsert)) throw chatError();
           await send('Input.insertText', { text: `${title}\n${url}` });
-          assertIntendedChat();
+          const beforeEnter = await readRenderedChat();
+          if (telegramChatIdFromUrl(tg.getURL()) !== intendedBotId || !focusedTargetState(beforeEnter)) {
+            let cleared = false;
+            if (beforeEnter?.peerId && beforeEnter.peerId !== intendedBotId) {
+              cleared = await tg.executeJavaScript(clearTelegramComposerScript()).catch(() => false);
+            }
+            if (beforeEnter?.peerId && beforeEnter.peerId !== intendedBotId && !cleared) {
+              throw new Error('Telegram did not open that chat. Try again. Typed text may remain in the open chat.');
+            }
+            throw chatError();
+          }
           const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 };
           await send('Input.dispatchKeyEvent', { type: 'keyDown', ...enter });
           await send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
