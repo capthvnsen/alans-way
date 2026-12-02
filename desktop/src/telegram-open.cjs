@@ -3,7 +3,7 @@
 function readRenderedTelegramChat() {
   const middle = document.querySelector('#MiddleColumn');
   const peerId = middle?.querySelector('.MiddleHeader [data-peer-id]')?.getAttribute('data-peer-id') || '';
-  const composer = middle?.querySelector('#editable-message-text, .Composer [contenteditable="true"], [contenteditable="true"]');
+  const composer = middle?.querySelector('#editable-message-text') || middle?.querySelector('.Composer [contenteditable="true"]') || middle?.querySelector('[contenteditable="true"]');
   let hasComposer = false, point = null, composerFocused = false;
   if (composer) {
     const rect = composer.getBoundingClientRect();
@@ -24,7 +24,7 @@ function telegramRenderedChatScript() {
 function clearFocusedTelegramComposer() {
   const middle = document.querySelector('#MiddleColumn');
   const active = document.activeElement;
-  if (!middle || !active || !middle.contains(active) || active.getAttribute('contenteditable') !== 'true') return false;
+  if (!middle || !active || !middle.contains(active) || active.isContentEditable !== true) return false;
   try { return document.execCommand('undo') === true; } catch { return false; }
 }
 
