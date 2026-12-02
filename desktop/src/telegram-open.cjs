@@ -83,6 +83,11 @@ async function resolveUsername(username, timeoutMs) {
   }
 }
 
+function telegramChatIdFromUrl(url) {
+  const hash = String(url || '').split('#')[1] || '';
+  return /^(\d{1,20})(?:_|\/|$)/.exec(hash)?.[1] || '';
+}
+
 function createTelegramOpenQueue(open, { timeoutMs = 20000 } = {}) {
   let draining = false, queued = null;
   const bounded = id => new Promise((resolve, reject) => {
@@ -116,4 +121,4 @@ function openUsernameScript(username, timeoutMs = 15000) {
   return `(${resolveUsername.toString()})(${JSON.stringify(username)}, ${JSON.stringify(timeoutMs)})`;
 }
 
-module.exports = { openUsernameScript, createTelegramOpenQueue };
+module.exports = { openUsernameScript, createTelegramOpenQueue, telegramChatIdFromUrl };

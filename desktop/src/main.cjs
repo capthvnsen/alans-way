@@ -31,7 +31,7 @@ const cloudModel = require('./cloud-model.cjs');
 const { profileInventoryCommand } = require('./env-write.cjs');
 const { posixCommand } = require('./remote-shell.cjs');
 const cloudTelegram = require('./cloud-telegram.cjs');
-const { openUsernameScript, createTelegramOpenQueue } = require('./telegram-open.cjs');
+const { openUsernameScript, createTelegramOpenQueue, telegramChatIdFromUrl } = require('./telegram-open.cjs');
 const macUpdate = require('./mac-update.cjs');
 const setupCheck = require('./setup-check.cjs');
 const { createLog } = require('./main-log.cjs');
@@ -2411,8 +2411,15 @@ function registerIpc() {
         if (!prefs.selectedBotId) throw new Error('Select a bot in the sidebar first. That is who the page goes to.');
         if (!telegramView || telegramView.webContents.isDestroyed()) throw new Error('Telegram is not loaded.');
         const tg = telegramView.webContents;
-        const chatHash = new RegExp(`#${prefs.selectedBotId.replace(/\W/g, '')}(?:_|/|$)`);
-        if (!chatHash.test(tg.getURL())) await openBot(prefs.selectedBotId);
+        const intendedBotId = prefs.selectedBotId;
+        const assertIntendedChat = () => {
+          if (telegramChatIdFromUrl(tg.getURL()) !== intendedBotId) throw new Error('Telegram did not open that chat. Try again.');
+        };
+        if (telegramChatIdFromUrl(tg.getURL()) !== intendedBotId) {
+          const opened = await openBot(intendedBotId);
+          if (opened?.skipped) throw new Error('Telegram did not open that chat. Try again.');
+        }
+        assertIntendedChat();
         if (tg.isLoading()) throw new Error('Telegram is still loading. Try again in a moment.');
         let point = null;
         for (let i = 0; i < 16 && !point; i++) {
@@ -2435,7 +2442,9 @@ function registerIpc() {
         try {
           await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', buttons: 1, clickCount: 1 });
           await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', buttons: 1, clickCount: 1 });
+          assertIntendedChat();
           await send('Input.insertText', { text: `${title}\n${url}` });
+          assertIntendedChat();
           const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 };
           await send('Input.dispatchKeyEvent', { type: 'keyDown', ...enter });
           await send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
