@@ -325,7 +325,7 @@ test('a chat link notification arriving after the human clicked reuses the exist
   assert.equal(existing.epoch, 7);
 });
 
-test('the production quit wiring keeps teardown after window close and overrides unload vetoes only while quitting', async () => {
+test('the production quit wiring keeps teardown after window close, disposes Hermes auth and overrides unload vetoes only while quitting', async () => {
   const listeners = {}, events = [];
   const event = () => ({ preventDefault: () => events.push('prevent') });
   let signalHandler, unloadHandler;
@@ -345,6 +345,7 @@ test('the production quit wiring keeps teardown after window close and overrides
     logError: (label, error) => events.push(`${label}:${error.message}`), isQuitting: false,
     killTrackedChildren: () => events.push('children'),
     sshForward: { stop: () => events.push('tunnel') }, hostComputer: { close: () => events.push('host') }, prefsSaver: { flush: () => events.push('prefs-flush') },
+    hermesHub: { dispose: () => events.push('hermes-dispose') },
     modelAuthChild: null, nativeChat: null, tray: null, apiServer: null, clearInterval() {}, clearTimeout() {},
     pointerFeed: null, onlineTimer: 0, activityTimer: 0, idleTimer: 0, captchaTimer: 0, vpsMirrorDebounce: 0, vpsPoller: { stop: () => events.push('vps-poll-stop') }, vpsMirrorPoller: { stop: () => events.push('vps-mirror-stop') },
   });
@@ -372,7 +373,7 @@ test('the production quit wiring keeps teardown after window close and overrides
   listeners['window-all-closed']();
   assert.deepEqual(events, ['prevent', 'preferences', 'session', 'window-close', 'quit']);
   listeners['will-quit']();
-  assert.deepEqual(events, ['prevent', 'preferences', 'session', 'window-close', 'quit', 'children', 'tunnel', 'host', 'vps-poll-stop', 'vps-mirror-stop', 'prefs-flush']);
+  assert.deepEqual(events, ['prevent', 'preferences', 'session', 'window-close', 'quit', 'children', 'tunnel', 'host', 'vps-poll-stop', 'vps-mirror-stop', 'hermes-dispose', 'prefs-flush']);
   assert.equal(context.isQuitting, true);
 });
 

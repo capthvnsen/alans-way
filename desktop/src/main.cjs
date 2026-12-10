@@ -4356,6 +4356,7 @@ else {
     hermesHub = createHermesHub({
       load: loadHermesPersisted,
       persist: saveHermesPersisted,
+      openAuthUrl: (url) => shell.openExternal(url),
       notify: () => { pushHermesState(); broadcast(); nudgeGatewayLink(); },
     });
     pushHermesState();
@@ -4523,7 +4524,7 @@ else {
     },
     quit: () => app.quit(),
     exit: code => app.exit(code),
-    teardown: () => { isQuitting = true; killTrackedChildren(); sshForward.stop(); hostComputer?.close(); try { clearTimeout(modelAuthChild?.timeout); modelAuthChild?.child.kill(); } catch {} pointerFeed?.stop(); clearTimeout(activityTimer); clearInterval(idleTimer); clearInterval(captchaTimer); clearTimeout(onlineTimer); vpsPoller?.stop(); vpsMirrorPoller?.stop(); clearTimeout(vpsMirrorDebounce); prefsSaver.flush(); nativeChat?.flush(); tray?.destroy(); apiServer?.close(); },
+    teardown: () => { isQuitting = true; killTrackedChildren(); sshForward.stop(); hostComputer?.close(); try { clearTimeout(modelAuthChild?.timeout); modelAuthChild?.child.kill(); } catch {} pointerFeed?.stop(); clearTimeout(activityTimer); clearInterval(idleTimer); clearInterval(captchaTimer); clearTimeout(onlineTimer); vpsPoller?.stop(); vpsMirrorPoller?.stop(); clearTimeout(vpsMirrorDebounce); hermesHub?.dispose(); prefsSaver.flush(); nativeChat?.flush(); tray?.destroy(); apiServer?.close(); },
     onSaveError: error => logError('browser-save', error),
     onTeardownError: error => logError('quit-teardown', error),
   });
