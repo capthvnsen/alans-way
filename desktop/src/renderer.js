@@ -211,10 +211,10 @@ function tabIcon(tab) {
   }
   return icon;
 }
-function tabStripEntries() { return state.tabs.filter(tab => tab.host !== 'vps' || tab.handback?.state === 'awaiting_human'); }
+function tabStripEntries() { return window.TabScope.visibleTabs(state.tabs, state.selectedBotId).filter(tab => tab.host !== 'vps' || tab.handback?.state === 'awaiting_human').sort((a, b) => Number(b.pinned === true) - Number(a.pinned === true)); }
 function tabStripSignature(entries) {
   return JSON.stringify([
-    entries.map(tab => [tab.id, tab.host, tab.title, tab.favicon, tab.loading, tab.controller, tab.agentHue, tab.agentBusy, tab.handback?.state, tab.botId]),
+    entries.map(tab => [tab.id, tab.host, tab.title, tab.favicon, tab.loading, tab.controller, tab.agentHue, tab.agentBusy, tab.handback?.state, tab.botId, tab.pinned === true]),
     state.canvasTab, state.browserTabId, state.browserTabHost, state.tabs.some(item => item.id === state.browserTabId),
     state.bots.map(bot => [bot.id, bot.name]), state.hostLabel, state.remotePlatform,
   ]);
@@ -231,7 +231,7 @@ function renderTabs() {
   container.replaceChildren();
   entries.forEach((tab, index) => {
     const selected = state.canvasTab === 'browser' && state.browserTabId === tab.id && state.browserTabHost === tab.host;
-    const node = element('div', `tab${selected ? ' active' : ''}`); node.setAttribute('role', 'presentation'); node.dataset.tabId = tab.id; node.dataset.host = tab.host;
+    const node = element('div', `tab${selected ? ' active' : ''}${tab.pinned === true ? ' pinned' : ''}`); node.setAttribute('role', 'presentation'); node.dataset.tabId = tab.id; node.dataset.host = tab.host;
     const select = element('button', 'tab-select'); select.setAttribute('role', 'tab'); select.setAttribute('aria-selected', String(selected));
     select.setAttribute('aria-setsize', String(entries.length)); select.setAttribute('aria-posinset', String(index + 1));
     select.setAttribute('aria-label', tab.title || 'New tab'); select.tabIndex = selected || (!state.tabs.some(item => item.id === state.browserTabId) && tab.id === entries[0]?.id) ? 0 : -1;
@@ -598,6 +598,11 @@ function render(next) {
   // Recording runs only on a tab the human controls; a bot taking it, or the
   // tab closing, stops and saves it in main.
   const recording = state.recording;
+  const pinTab = $('pin-tab');
+  pinTab.disabled = !tab || tab.host === 'vps';
+  pinTab.textContent = tab?.pinned === true ? 'Unpin tab' : 'Pin tab';
+  pinTab.setAttribute('aria-checked', String(tab?.pinned === true));
+  pinTab.title = tab?.pinned === true ? 'Unpin this tab' : 'Keep this tab open';
   $('record-button').disabled = !recording && (!tab || tab.controller !== 'human' || tab.extensionPage);
   $('record-button').classList.toggle('recording', !!recording);
   $('record-button').setAttribute('aria-checked', String(!!recording));
@@ -2307,6 +2312,7 @@ $('handoff-button').onclick = async () => {
   } finally { handoffBusy = false; render(state); }
 };
 $('ask-bot').onclick = () => command('share-page');
+$('pin-tab').onclick = () => { const tab = state.tabs.find((item) => item.id === state.activeTabId); if (tab) command('pin-tab', { id: tab.id, pinned: tab.pinned !== true }); };
 
 $('modal-close').onclick = closeModal;
 $('modal').onclick = (event) => { if (event.target === $('modal')) closeModal(); };

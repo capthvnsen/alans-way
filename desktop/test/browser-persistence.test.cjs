@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { restorePlan, savedUrl } = require('../src/lazy-tabs.cjs');
+const { partitionStaleTabs } = require('../src/tab-scope.cjs');
 
 const source = fs.readFileSync(require.resolve('../src/main.cjs'), 'utf8');
 function section(start, end) {
@@ -28,14 +29,14 @@ function snapshotFixture(entries, activeTabId) {
 
 test('only user-created tabs survive a restart, even after task handback or user tab takeover', () => {
   const saved = snapshotFixture([
-    tab('user', 'https://user.example/', { botId: 'bot-a', controller: 'agent' }),
-    tab('task', 'https://task.example/', { owner: 'bot', botId: 'bot-a' }),
-    tab('popup', 'https://popup.example/', { owner: 'bot', botId: 'bot-a' }),
-    tab('second', 'https://second.example/'),
+    tab('user', 'https://user.example/', { botId: 'bot-a', controller: 'agent', lastUsedAt: 1000 }),
+    tab('task', 'https://task.example/', { owner: 'bot', botId: 'bot-a', lastUsedAt: 1000 }),
+    tab('popup', 'https://popup.example/', { owner: 'bot', botId: 'bot-a', lastUsedAt: 1000 }),
+    tab('second', 'https://second.example/', { lastUsedAt: 2000, pinned: true }),
   ], 'second');
   assert.deepEqual(saved.savedTabs, [
-    { url: 'https://user.example/', botId: 'bot-a', owner: 'user', active: false },
-    { url: 'https://second.example/', botId: 'shared', owner: 'user', active: true },
+    { url: 'https://user.example/', botId: 'bot-a', owner: 'user', active: false, lastUsedAt: 1000 },
+    { url: 'https://second.example/', botId: 'shared', owner: 'user', active: true, lastUsedAt: 2000, pinned: true },
   ]);
 });
 
@@ -51,7 +52,7 @@ test('shutdown does not overwrite the saved user tabs when Chromium destroys its
 function restoreFixture(savedTabs) {
   const restored = [];
   const context = vm.createContext({ vaultLock: { isLocked: () => false }, prefs: { savedTabs, canvasTabs: {} }, activeTabId: 'home', CANVAS_TABS: ['browser', 'screen'],
-    fileURLToPath: require('node:url').fileURLToPath, restorePlan,
+    fileURLToPath: require('node:url').fileURLToPath, restorePlan, partitionStaleTabs,
     createTab: options => { const created = { ...options, id: `restored-${restored.length}` }; restored.push(created); return created; },
   });
   if (source.includes('function restoreBrowserTabs()')) {
