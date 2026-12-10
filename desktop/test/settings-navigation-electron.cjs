@@ -163,6 +163,25 @@ app.whenReady().then(async () => {
     assert.equal(JSON.parse(fs.readFileSync(path.join(profile, 'preferences.json'))).releaseChannel, 'stable');
     assert.equal(await js('document.getElementById("settings-release-channel").value'), 'stable');
   });
+  await check('hosted setup is hidden and the wizard opens straight on the own-server connect step', async () => {
+    await js('workspace.command("onboarding-open", {})');
+    await wait(() => js('!!document.getElementById("ob-diy-host")'));
+    assert.equal(await js('workspace.getState().then(s => s.hostedSetupEnabled)'), false);
+    assert.equal(await js('document.getElementById("onboarding").classList.contains("hidden")'), false);
+    assert.equal(await js('!!document.getElementById("ob-claim-code")'), false);
+    const connectText = await js('document.getElementById("onboarding").innerText');
+    assert.match(connectText, /Use your own server/);
+    assert.doesNotMatch(connectText, /claim|openalan\.com|hosted/i);
+    // Backing out lands on a first step that offers only the own-server path.
+    await js('[...document.querySelectorAll("#onboarding .onboarding-actions button")].find(b=>b.textContent==="Back").click()');
+    await wait(() => js('document.getElementById("onboarding").innerText.includes("Welcome to Alan’s Workspace")'));
+    assert.equal(await js('!!document.getElementById("ob-claim-code")'), false);
+    const firstText = await js('document.getElementById("onboarding").innerText');
+    assert.match(firstText, /Use my own server/);
+    assert.doesNotMatch(firstText, /claim|openalan\.com|hosted/i);
+    await js('workspace.command("onboarding-done", {})');
+    await wait(() => js('document.getElementById("onboarding").classList.contains("hidden")'));
+  });
   await check('an explicit platform change isolates its viewer draft and returning restores it without saving', async () => {
     const current = await js('workspace.getState()'), original = current.remotePlatform;
     const alternate = original === 'mac' ? 'linux' : 'mac';

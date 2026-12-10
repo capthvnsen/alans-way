@@ -770,7 +770,7 @@ function renderOnboarding(show) {
   if (!show) { onboardingSignature = ''; return; }
   const cloud = state.cloud || {};
   const signature = JSON.stringify(cloud.step === 'connect' ? ['cloud', cloud.step, cloud.diy, cloud.error] : cloud.step ? ['cloud', cloud.step, cloud.computer?.state, cloud.computer?.step, cloud.computer?.name, cloud.error, cloud.migration, cloud.telegramFallback, cloud.diy, cloud.botUsername, cloud.model, cloud.existingModel, cloud.modelDetected,
-    cloud.tokenedProfiles, cloud.existingBotId, cloud.existingBotProfile, cloud.step === 'bot-chat' ? state.bots?.map(({ id, name, username }) => [id, name, username]) : null] : onboardingStep === 1 ? [1, state.telegramStatus, state.inApplications, cloud.error] : [onboardingStep]);
+    cloud.tokenedProfiles, cloud.existingBotId, cloud.existingBotProfile, cloud.step === 'bot-chat' ? state.bots?.map(({ id, name, username }) => [id, name, username]) : null] : onboardingStep === 1 ? [1, state.telegramStatus, state.inApplications, cloud.error, state.hostedSetupEnabled, cloud.claimed, cloud.diy] : [onboardingStep]);
   if (signature === onboardingSignature) return;
   onboardingSignature = signature;
   const go = (step) => { onboardingStep = step; renderOnboarding(true); };
@@ -792,16 +792,19 @@ function renderOnboarding(show) {
     let claimInput;
     const prerequisites = element('div', 'checklist');
     const title = element('p', 'settings-note'); title.append(element('strong', '', copy.title));
-    prerequisites.append(title, element('p', 'settings-note', copy.intro));
+    prerequisites.append(title, element('p', 'settings-note', state.hostedSetupEnabled === false ? 'You need this before setup can connect this computer.' : copy.intro));
     const serverLine = element('p', 'check-item');
     serverLine.append(document.createTextNode(copy.server), element('br'),
       button(copy.serverGuide, 'link-button', () => command('open-setup-guide')),
       document.createTextNode(' · '),
       button(copy.serverPath, 'link-button', () => command('cloud-diy')));
-    const claimLine = element('p', 'check-item');
-    claimLine.append(document.createTextNode(`${copy.claim} `),
-      button(copy.claimPath, 'link-button', () => claimInput.focus()));
-    prerequisites.append(serverLine, claimLine);
+    prerequisites.append(serverLine);
+    if (state.hostedSetupEnabled !== false) {
+      const claimLine = element('p', 'check-item');
+      claimLine.append(document.createTextNode(`${copy.claim} `),
+        button(copy.claimPath, 'link-button', () => claimInput.focus()));
+      prerequisites.append(claimLine);
+    }
     card.append(prerequisites);
     // A failed deep-link claim lands here: explain it instead of showing a
     // silent ordinary wizard.
@@ -814,17 +817,19 @@ function renderOnboarding(show) {
         button('Move to Applications', 'secondary-button', () => command('move-to-applications')));
       card.append(move);
     }
-    const claimWrap = element('div', 'field'), claimLabel = element('label', '', 'Have a claim code from openalan.com?');
-    claimLabel.htmlFor = 'ob-claim-code';
-    claimInput = element('input');
-    claimInput.id = 'ob-claim-code'; claimInput.placeholder = 'Paste your claim code or link'; claimInput.autocomplete = 'off';
-    const claimButton = button('Claim computer', 'secondary-button', async () => {
-      claimButton.disabled = true;
-      await command('cloud-claim-code', { code: claimInput.value.trim() });
-      claimButton.disabled = false;
-    });
-    claimWrap.append(claimLabel, claimInput, claimButton);
-    card.append(claimWrap);
+    if (state.hostedSetupEnabled !== false) {
+      const claimWrap = element('div', 'field'), claimLabel = element('label', '', 'Have a claim code from openalan.com?');
+      claimLabel.htmlFor = 'ob-claim-code';
+      claimInput = element('input');
+      claimInput.id = 'ob-claim-code'; claimInput.placeholder = 'Paste your claim code or link'; claimInput.autocomplete = 'off';
+      const claimButton = button('Claim computer', 'secondary-button', async () => {
+        claimButton.disabled = true;
+        await command('cloud-claim-code', { code: claimInput.value.trim() });
+        claimButton.disabled = false;
+      });
+      claimWrap.append(claimLabel, claimInput, claimButton);
+      card.append(claimWrap);
+    }
     actions.append(button('Skip setup', 'secondary-button', finish), button('Next', 'primary-button', () => go(2)));
   } else if (onboardingStep === 2) {
     card.append(element('h2', '', 'Give your agent this prompt'));
@@ -2039,7 +2044,7 @@ function mountAgentSetup(body) {
       : `Paste in ${botName()}’s Hermes chat: follow openalan.com/agent-prompt to set up the Open Alan Plugin, preserving Hermes. Expect approval steps and a report: checks, warnings and unfinished work.`;
     continuation.hidden = !bot();
     error.textContent = state.vpsBrowserError || '';
-    cloud.textContent = state.cloud?.error || (state.cloud?.step === 'done' ? 'Cloud wizard completed. Use the path check to check the saved SSH route.' : state.cloud?.step ? 'Cloud setup is in progress. Continue in the setup wizard.' : 'The setup wizard also supports cloud setup and your own server.');
+    cloud.textContent = state.cloud?.error || (state.cloud?.step === 'done' ? 'Cloud wizard completed. Use the path check to check the saved SSH route.' : state.cloud?.step ? 'Cloud setup is in progress. Continue in the setup wizard.' : state.hostedSetupEnabled === false ? 'Run the setup wizard to connect your own server.' : 'The setup wizard also supports cloud setup and your own server.');
   };
   return refresh;
 }

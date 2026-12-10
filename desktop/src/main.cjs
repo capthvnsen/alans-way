@@ -22,6 +22,7 @@ const { createAvatarStore, AVATAR_SCHEME } = require('./avatar-store.cjs');
 const { sameOriginWindow, queueWithDeadline, resolveChatSurface, usableSurfaces, surfaceForBot, inboxRow, canvasStripTabs, keepBots, writePrivateJson, normalizePreferences, coalesce, createSaver, createRetry, hostAllowed, fileUrlMatches, linuxTrayUsable, pollTier, watchChange, tailscaleSshHost, tailscaleSshHostAsync, createPointerFeed, createFeaturePoller } = require('./shell-support.cjs');
 const { buildAgentPrompt } = require('./agent-prompt.cjs');
 const { shouldOnboard, pinOnboarding, cloudStep, nextCloudStep, setCloudStep } = require('./onboarding.cjs');
+const { HOSTED_SETUP_ENABLED } = require('./hosted-setup.cjs');
 const { ONBOARDING_SETUP_GUIDE_URL } = require('./onboarding-copy.cjs');
 const cloudClaim = require('./cloud-claim.cjs');
 const cloudStatus = require('./cloud-status.cjs');
@@ -103,7 +104,7 @@ if (process.platform === 'win32') app.setAppUserModelId('app.alans-way.localapp'
 // open-url possibly before the window exists, on Windows in the launch or
 // second-instance argv. Either way the token waits in a queue until the
 // window can act on it, and only the newest is kept.
-app.setAsDefaultProtocolClient('alansway');
+if (HOSTED_SETUP_ENABLED) app.setAsDefaultProtocolClient('alansway');
 const claimTokens = cloudClaim.createTokenQueue();
 app.on('open-url', (event, url) => { event.preventDefault(); claimTokens.push(cloudClaim.parseClaimUrl(url)); });
 const pendingPdfs = [];
@@ -599,7 +600,7 @@ function getState() {
     selectedBotId: prefs.selectedBotId, settingsFieldRevisions: { ...settingsFieldRevisions }, chatWidth: prefs.chatWidth, showBots: prefs.showBots, showBrowser: prefs.showBrowser, savedRemoteUrl: prefs.remoteUrl, remoteUrl: (() => { try { parseRemoteUrl(prefs.remoteUrl); return prefs.remoteUrl; } catch { return ''; } })(),
     remoteStatus, remoteControl: prefs.remoteControl === true, telegramStatus, tabs: [...tabs.values()].map(tab => describeTab(tab)).concat([...vpsTabs.values()]), cloud: cloudView(),
     vpsBrowser: prefs.vpsBrowser, vpsBrowserStatus, vpsBrowserError, handoffs: prefs.handoffs, continuedNotice, macSshHost: prefs.macSshHost || '',
-    platform: process.platform, hostLabel: HOST_LABEL, remotePlatform: prefs.remotePlatform || 'linux',
+    platform: process.platform, hostLabel: HOST_LABEL, remotePlatform: prefs.remotePlatform || 'linux', hostedSetupEnabled: HOSTED_SETUP_ENABLED,
     update: { available: update.available, ready: update.ready, busy: update.busy, error: update.error, justUpdatedFrom: update.justUpdatedFrom,
       popup: shouldShowUpdatePopup({ available: update.available, snoozedUntil: prefs.updateSnoozedUntil, now: Date.now(), busy: update.busy }),
       snoozedUntil: prefs.updateSnoozedUntil || 0,
@@ -2310,6 +2311,13 @@ async function claimWithToken(token) {
   // A stored session means this token (or an earlier one) already claimed the
   // computer: resume the wizard, or ignore a stale link once setup is done.
   if (cloudSession()) { if (prefs.cloud?.step !== 'done') startCloudOnboarding(); return; }
+  if (!HOSTED_SETUP_ENABLED) {
+    // Do not consume a single-use token for a setup path this release cannot
+    // finish. Send the person to the own-server flow instead.
+    cloudError = 'This claim link is not supported by this release. Use your own server setup instead.';
+    startCloudOnboarding();
+    return;
+  }
   try {
     // Encryption is checked before the POST: the token is single-use, so a
     // machine that cannot store the session must fail before consuming it.
@@ -2899,6 +2907,10 @@ function registerIpc() {
       case 'onboarding-done': prefs.onboarded = true; savePreferences(); break;
       case 'onboarding-open': {
         const cloud = prefs.cloud;
+        const existingHosted = cloud?.sessionEnc && cloud.diy !== true;
+        if (!HOSTED_SETUP_ENABLED && !existingHosted && cloud?.diy !== true) {
+          prefs.cloud = { ...(cloud && typeof cloud === 'object' ? cloud : {}), diy: true, step: 'connect' };
+        }
         // Revisit the hosted migration choice without repeating provisioning
         // or offering migration to a server that already runs Hermes.
         if (cloud?.sessionEnc && cloud.diy !== true && ['migrate', 'model', 'telegram', 'done'].includes(cloud.step)) {

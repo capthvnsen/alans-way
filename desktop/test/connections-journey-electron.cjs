@@ -220,6 +220,25 @@ app.whenReady().then(async () => {
       observations.clipboard = { ...observations.clipboard, restored: true, unavailable: before.unavailable };
     }
   });
+  await check('hosted setup is hidden and the wizard opens straight on the own-server connect step', async () => {
+    await js('workspace.command("onboarding-open", {})');
+    await wait(() => js('!!document.getElementById("ob-diy-host")'));
+    assert.equal(await js('workspace.getState().then(s => s.hostedSetupEnabled)'), false);
+    assert.equal(await js('document.getElementById("onboarding").classList.contains("hidden")'), false);
+    assert.equal(await js('!!document.getElementById("ob-claim-code")'), false);
+    const connectText = await js('document.getElementById("onboarding").innerText');
+    assert.match(connectText, /Use your own server/);
+    assert.doesNotMatch(connectText, /claim|openalan\.com|hosted/i);
+    // Backing out lands on a first step that offers only the own-server path.
+    await js('[...document.querySelectorAll("#onboarding .onboarding-actions button")].find(b=>b.textContent==="Back").click()');
+    await wait(() => js('document.getElementById("onboarding").innerText.includes("Welcome to Alan’s Workspace")'));
+    assert.equal(await js('!!document.getElementById("ob-claim-code")'), false);
+    const firstText = await js('document.getElementById("onboarding").innerText');
+    assert.match(firstText, /Use my own server/);
+    assert.doesNotMatch(firstText, /claim|openalan\.com|hosted/i);
+    await js('workspace.command("onboarding-done", {})');
+    await wait(() => js('document.getElementById("onboarding").classList.contains("hidden")'));
+  });
   await check('metadata search reveals advanced controls while saved secret field values are never indexed', async () => {
     for (const [query, id] of [['copy setup command', 'settings-agent-details'], ['ssh address', 'settings-agent-details'], ['connection token', 'settings-connector-details'], ['remote connection', 'settings-remote-details'], ['run setup wizard', 'settings-agent-details'], ['open app data', 'settings-connector-details'], ['remote computer runs', 'settings-remote-details']]) {
       await search(query); assert.equal(await js(`document.getElementById(${JSON.stringify(id)})?.open`), true, query);
