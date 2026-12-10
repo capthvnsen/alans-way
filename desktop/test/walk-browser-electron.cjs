@@ -555,11 +555,11 @@ async function runWalk() {
   await step('A4 pin a tab affordance', async () => {
     const dom = await js(`(() => ({
       tabButtons: [...document.querySelectorAll('#tabs .tab button')].map(node => ({ text: node.textContent.trim(), label: node.getAttribute('aria-label') || node.title || '' })),
-      menuButtons: [...document.querySelectorAll('#tabs-panel button')].map(node => node.textContent.trim()),
+      menuButtons: [...document.querySelectorAll('#tabs-panel button, #toolbar-menu #pin-tab')].map(node => node.textContent.trim()),
       hasPinText: document.getElementById('tabs').textContent.includes('Pin'),
     }))()`);
     const pin = dom.tabButtons.find(item => /pin/i.test(item.text + item.label)) || dom.menuButtons.find(item => /pin/i.test(item));
-    expectUser(!!pin, 'no Pin or Unpin affordance is visible on a tab or in the tab list', 'a user can pin a browser tab', dom, 'src/renderer.js:222');
+    expectUser(!!pin, 'no Pin or Unpin affordance on a tab, in the tab list or in the toolbar menu', 'a user can pin a browser tab', dom, 'src/renderer.js:222');
     return dom;
   });
 
