@@ -34,10 +34,18 @@ ${DIRECT_CHROME_GROUPS},
 }
 `;
 
-function secondarySearch(search) {
+function secondarySearch(search, profile = '') {
   const params = new URLSearchParams(String(search || '').replace(/^\?/, ''));
   params.set('win', 'secondary');
+  if (profile) params.set('profile', profile);
   return `?${params.toString()}`;
+}
+
+// The Webapp boot selects the profile named in its tab's URL query (apps/desktop/src/app/gateway/hooks/use-gateway-boot.ts).
+function webappProfileTarget(value, profile = '') {
+  const url = new URL(value);
+  if (profile) url.searchParams.set('profile', profile);
+  return url.href;
 }
 
 // The browser-hosted Webapp uses the same flag for its own single-session pop-outs
@@ -50,10 +58,10 @@ function chatOnlyTarget(value) {
 
 // A private launch link carries the post-handoff query inside its own fragment, encoded as
 // `query`. The ticket and every other handoff parameter stay encoded in the same fragment.
-function chatOnlyLaunchFragment(fragment) {
+function chatOnlyLaunchFragment(fragment, profile = '') {
   if (!String(fragment || '').startsWith('#')) return '';
   const params = new URLSearchParams(fragment.slice(1));
-  params.set('query', secondarySearch(params.get('query') || ''));
+  params.set('query', secondarySearch(params.get('query') || '', profile));
   return `#${params.toString()}`;
 }
 
@@ -116,4 +124,4 @@ function installChatOnly(contents) {
   sync();
 }
 
-module.exports = { CHAT_ONLY_CSS, chatOnlyLaunchFragment, chatOnlyTarget, installChatOnly, shouldUseChatOnly };
+module.exports = { CHAT_ONLY_CSS, chatOnlyLaunchFragment, chatOnlyTarget, installChatOnly, shouldUseChatOnly, webappProfileTarget };

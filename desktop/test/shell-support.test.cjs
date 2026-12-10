@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { resolveChatSurface, usableSurfaces, surfaceForBot, inboxRow, canvasStripTabs, keepBots, plainLine, writePrivateJson, normalizePreferences, coalesce, createSaver, createRetry, hostAllowed } = require('../src/shell-support.cjs');
+const { resolveChatSurface, usableSurfaces, surfaceForBot, matchingHermesProfile, servedHermesProfile, inboxRow, canvasStripTabs, keepBots, plainLine, writePrivateJson, normalizePreferences, coalesce, createSaver, createRetry, hostAllowed } = require('../src/shell-support.cjs');
 
 const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'shell-support-'));
 
@@ -259,6 +259,30 @@ test('surfaceForBot: the bot’s own choice, then the global setting, then the f
   assert.equal(surfaceForBot('telegram', '', { telegram: false, webapp: true, nativeConfigured: true }), 'hermes-desktop', 'the built-in row never shows Telegram');
   assert.equal(surfaceForBot(undefined, 'native', { telegram: false, webapp: true, nativeConfigured: true }), 'native');
   assert.equal(surfaceForBot(undefined, '', { telegram: false, nativeConfigured: true }), 'native');
+  assert.equal(surfaceForBot(undefined, 'hermes-desktop', { telegram: true, webapp: false, webappStatus: 'ready' }), 'telegram', 'an unlinked bot never inherits another profile through the global Hermes choice');
+  assert.equal(surfaceForBot('hermes-desktop', '', { telegram: true, webapp: false, webappStatus: 'ready' }), 'telegram', 'even a stale per-bot Hermes choice is unusable without a link');
+  assert.equal(surfaceForBot(undefined, 'hermes-desktop', { telegram: true, webapp: false, webappStatus: 'unconfigured' }), 'telegram', 'a stored link alone does not open Hermes without its address');
+  assert.equal(surfaceForBot(undefined, 'hermes-desktop', { telegram: true, webapp: false, webappLinked: true, webappStatus: 'unconfigured' }), 'hermes-desktop', 'a linked bot can open the global Hermes help before its address works');
+  assert.equal(surfaceForBot(undefined, 'hermes-desktop', { telegram: true, webapp: true, webappStatus: 'unreachable' }), 'hermes-desktop', 'a linked bot can still open the Hermes help surface');
+});
+
+test('Hermes profile auto-match: normalized names, one leading gb-, and exactly one candidate', () => {
+  const profiles = ['default', 'gb-family-dental', 'gb-netty', 'gb-f4f', 'gb-personal'];
+  assert.equal(matchingHermesProfile('Family Dental', profiles), 'gb-family-dental');
+  assert.equal(matchingHermesProfile('Netty!', profiles), 'gb-netty');
+  assert.equal(matchingHermesProfile('F4F', profiles), 'gb-f4f');
+  assert.equal(matchingHermesProfile('Personal', profiles), 'gb-personal');
+  assert.equal(matchingHermesProfile('Missing', profiles), '');
+  assert.equal(matchingHermesProfile('Family Dental', ['gb-family-dental', 'family dental']), '', 'two normalized candidates stay unlinked');
+  assert.equal(matchingHermesProfile('', profiles), '');
+  assert.equal(matchingHermesProfile('Family Dental', null), '');
+});
+
+test('a stored Hermes profile is honored only while the served set is unknown or contains it', () => {
+  assert.equal(servedHermesProfile('gb-netty', null), 'gb-netty', 'older and single-profile gateways do not report a served set');
+  assert.equal(servedHermesProfile('gb-netty', ['default', 'gb-netty']), 'gb-netty');
+  assert.equal(servedHermesProfile('gb-netty', ['default', 'gb-family-dental']), '', 'never fall back to another served profile');
+  assert.equal(servedHermesProfile('', ['default']), '');
 });
 
 test('inboxRow: one set of flags per gateway row; unread and previews stay with their own gateway', () => {

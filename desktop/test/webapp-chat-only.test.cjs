@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { CHAT_ONLY_CSS, chatOnlyLaunchFragment, chatOnlyTarget, installChatOnly, shouldUseChatOnly } = require('../src/webapp-chat-only.cjs');
+const { CHAT_ONLY_CSS, chatOnlyLaunchFragment, chatOnlyTarget, installChatOnly, shouldUseChatOnly, webappProfileTarget } = require('../src/webapp-chat-only.cjs');
 
 const HOST = 'https://agent-vm.tail1234.ts.net';
 
@@ -19,6 +19,20 @@ test('the supported secondary-window flag is added before the hash route', () =>
   const routed = new URL(chatOnlyTarget(`${HOST}/#/abc123`));
   assert.equal(routed.searchParams.get('win'), 'secondary');
   assert.equal(routed.hash, '#/abc123');
+});
+
+test('the selected Hermes profile travels in the boot query and private launch handoff', () => {
+  const target = new URL(webappProfileTarget(`${HOST}/`, 'gb-netty'));
+  assert.equal(target.searchParams.get('profile'), 'gb-netty');
+
+  const chat = new URL(chatOnlyTarget(webappProfileTarget(`${HOST}/`, 'gb-netty')));
+  assert.equal(chat.searchParams.get('win'), 'secondary');
+  assert.equal(chat.searchParams.get('profile'), 'gb-netty');
+
+  const params = new URLSearchParams(chatOnlyLaunchFragment('#ticket=abc', 'gb-netty').slice(1));
+  const query = new URLSearchParams(params.get('query').slice(1));
+  assert.equal(query.get('profile'), 'gb-netty');
+  assert.equal(query.get('win'), 'secondary');
 });
 
 test('private launch fragments carry the secondary-window query through the handoff', () => {

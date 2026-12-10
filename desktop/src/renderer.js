@@ -1201,13 +1201,13 @@ function renderSettingsBots() {
   const list = $('settings-bots');
   if (!modalOpen || !list || list.querySelector('[aria-busy="true"]')) return;
   const bots = orderedBots(true);
-  const signature = JSON.stringify(bots.map(bot => [bot.id, bot.name, bot.username, !state.hidden.includes(bot.id)]));
+  const signature = JSON.stringify([bots.map(bot => [bot.id, bot.name, bot.username, !state.hidden.includes(bot.id), state.botHermes?.[bot.id]?.profile || '']), state.hermesProfiles || []]);
   if (list.dataset.signature === signature) return;
-  const focusedId = document.activeElement?.dataset.botId;
+  const focused = document.activeElement?.dataset.botId ? { id: document.activeElement.dataset.botId, profile: document.activeElement.classList.contains('hermes-profile-select') } : null;
   list.dataset.signature = signature; list.replaceChildren();
   if (!bots.length) list.append(element('p', 'settings-note', 'Sign in to Telegram and sync to find your bot chats.'));
   for (const bot of bots) {
-    const row = element('label', 'bot-visibility'), toggle = element('input');
+    const row = element('div', 'bot-settings-row'), visibility = element('label', 'bot-visibility'), toggle = element('input');
     toggle.type = 'checkbox'; toggle.setAttribute('role', 'switch'); toggle.setAttribute('aria-label', `Show ${bot.name}`);
     toggle.dataset.botId = bot.id; toggle.checked = !state.hidden.includes(bot.id);
     const copy = element('span', 'visibility-copy');
@@ -1219,8 +1219,27 @@ function renderSettingsBots() {
       const reply = await runSettingsAction(toggle, status, () => api.command('set-bot-visibility', { id: bot.id, visible }));
       if (!reply.ok) toggle.checked = !state.hidden.includes(bot.id);
     };
-    row.append(copy, toggle); list.append(row);
-    if (focusedId === bot.id) toggle.focus({ preventScroll: true });
+    visibility.append(copy, toggle);
+
+    const linked = state.botHermes?.[bot.id]?.profile || '';
+    const picker = element('label', 'hermes-profile-picker'), pickerText = element('span', 'hermes-profile-copy');
+    pickerText.append(element('span', 'hermes-profile-label', 'Hermes profile'));
+    if (!linked) pickerText.append(element('span', 'hermes-profile-note', 'No Hermes profile linked'));
+    const select = element('select', 'hermes-profile-select'); select.dataset.botId = bot.id; select.setAttribute('aria-label', `Hermes profile for ${bot.name}`);
+    const none = element('option', '', 'None'); none.value = ''; select.append(none);
+    const profiles = [...(state.hermesProfiles || [])];
+    if (linked && !profiles.includes(linked)) profiles.push(linked);
+    for (const profile of profiles) { const option = element('option', '', profile); option.value = profile; select.append(option); }
+    select.value = linked;
+    const profileStatus = element('span', 'settings-action-status settings-inline-status'); profileStatus.setAttribute('role', 'status'); pickerText.append(profileStatus);
+    select.onchange = async () => {
+      const profile = select.value;
+      const reply = await runSettingsAction(select, profileStatus, () => api.command('settings', { botHermes: { [bot.id]: { profile } } }), 'Saving…', profile ? 'Hermes profile saved.' : 'Hermes profile unlinked.');
+      if (!reply.ok) select.value = state.botHermes?.[bot.id]?.profile || '';
+    };
+    picker.append(pickerText, select);
+    row.append(visibility, picker); list.append(row);
+    if (focused?.id === bot.id) (focused.profile ? select : toggle).focus({ preventScroll: true });
   }
 }
 const permissionLabels = { geolocation: 'Precise location', 'geolocation-approximate': 'General area', notifications: 'Notifications', camera: 'Camera', microphone: 'Microphone', 'clipboard-read': 'Read clipboard' };

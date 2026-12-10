@@ -26,19 +26,21 @@ const listen = (handler) => new Promise(resolve => { const s = http.createServer
   // Stand-ins for Hermes Desktop: one signs in with cookies, one only through a one-use link.
   let statusUp = true;
   const server = await listen((req, res) => {
-    if (req.url === '/api/status') { res.writeHead(statusUp ? 200 : 502, { 'Content-Type': 'application/json' }); return res.end(statusUp ? '{"version":"0.23.0"}' : '{}'); }
-    if (req.url === '/' && !/webapp-login/.test(req.headers.cookie || '')) { res.writeHead(302, { Location: '/login' }); return res.end(); }
-    res.setHeader('Content-Type', 'text/html'); res.end(`<!doctype html><title>${req.url === '/login' ? 'Sign in' : 'Hermes Desktop'}</title><body style="color:#ddd;font:20px system-ui">Hermes Desktop stand-in</body>`);
+    const url = new URL(req.url, 'http://canvas.fixture');
+    if (url.pathname === '/api/status') { res.writeHead(statusUp ? 200 : 502, { 'Content-Type': 'application/json' }); return res.end(statusUp ? '{"version":"0.23.0","gateway_shared_with":["default","gb-alan","gb-scout"]}' : '{}'); }
+    if (url.pathname === '/' && !/webapp-login/.test(req.headers.cookie || '')) { res.writeHead(302, { Location: `/login?next=${encodeURIComponent(url.pathname + url.search)}` }); return res.end(); }
+    res.setHeader('Content-Type', 'text/html'); res.end(`<!doctype html><title>${url.pathname === '/login' ? 'Sign in' : 'Hermes Desktop'}</title><body style="color:#ddd;font:20px system-ui">Hermes Desktop stand-in</body>`);
   });
   // A loopback host without sign-in, as reached through an SSH tunnel: the launch link leaves a credential in sessionStorage, as Hermes does.
   const privateKey = 'hermes.webapp.session.v1:["origin",""]';
   const privateServer = await listen((req, res) => {
-    if (req.url === '/api/status') { res.setHeader('Content-Type', 'application/json'); return res.end('{"version":"0.23.0","auth_required":false}'); }
+    if (req.url === '/api/status') { res.setHeader('Content-Type', 'application/json'); return res.end('{"version":"0.23.0","auth_required":false,"gateway_shared_with":["default","gb-alan","gb-scout"]}'); }
     res.setHeader('Content-Type', 'text/html');
-    if (req.url.startsWith('/webapp/launch')) return res.end(`<script>if (location.hash) { sessionStorage.setItem(${JSON.stringify(privateKey)}, 'K'.repeat(43)); location.replace('/'); }</script>`);
+    if (req.url.startsWith('/webapp/launch')) return res.end(`<script>if (location.hash) { const params = new URLSearchParams(location.hash.slice(1)); sessionStorage.setItem(${JSON.stringify(privateKey)}, 'K'.repeat(43)); const target = new URL('/', location.origin); target.search = params.get('query') || ''; location.replace(target.href); }</script>`);
     res.end(`<!doctype html><script>document.title = sessionStorage.getItem(${JSON.stringify(privateKey)}) ? 'Hermes Desktop' : 'No link'</script>`);
   });
   const address = `http://127.0.0.1:${server.address().port}/`;
+  const pageUrl = (base, profile, hash) => `${base}?profile=${profile}${hash}`;
   const prefsFile = path.join(profile, 'preferences.json');
   fs.writeFileSync(prefsFile, JSON.stringify({ onboarded: true, preview: false,
     bots: [{ id: '1001', isBot: true, name: 'Alan' }, { id: '1002', isBot: true, name: 'Scout' }], selectedBotId: '1001',
@@ -100,7 +102,7 @@ const listen = (handler) => new Promise(resolve => { const s = http.createServer
   // Click: Alan moves to his screen.
   await run(`document.getElementById('canvas-screen').click()`);
   await showing('screen');
-  const remotePage = webContents.getAllWebContents().find(item => item.getURL().endsWith('remote.html'));
+  const remotePage = await until(() => webContents.getAllWebContents().find(item => item.getURL().endsWith('remote.html')), 'remote view');
   await until(async () => (await remotePage.executeJavaScript(`document.getElementById('remote-hint').textContent`)) === 'Not connected', 'no VM: no Take control hint');
   await shot('screen', 1440); await shot('screen', 1120);
 
@@ -174,7 +176,7 @@ const listen = (handler) => new Promise(resolve => { const s = http.createServer
   await run(`document.getElementById('canvas-cron').click()`); await showing('cron');
   assert.equal(await visible(), 'screen,terminal,artifacts,settings,cron', 'both stay while either is open');
   const view = await until(canvasView, 'canvas view');
-  await until(() => view.getURL() === `${address}#/cron` && !view.isLoading(), 'cron page');
+  await until(() => view.getURL() === pageUrl(address, 'gb-alan', '#/cron') && !view.isLoading(), 'cron page');
   assert.equal(await view.executeJavaScript('document.title'), 'Hermes Desktop', 'signed in by the shared cookie');
   await shot('cron', 1440); await shot('cron', 1120);
   assert.equal(await view.executeJavaScript('typeof workspace'), 'undefined', 'no Workspace bridge in the Canvas view');
@@ -185,7 +187,7 @@ const listen = (handler) => new Promise(resolve => { const s = http.createServer
   // ⌘4 shows Artifacts; Bot settings and Cron jobs both leave the strip.
   assert.equal(menu.getMenuItemById('canvas-artifacts').accelerator, 'CmdOrCtrl+4');
   menu.getMenuItemById('canvas-artifacts').click(); await showing('artifacts');
-  await until(() => view.getURL() === `${address}#/artifacts`, '#/artifacts');
+  await until(() => view.getURL() === pageUrl(address, 'gb-alan', '#/artifacts'), '#/artifacts');
   assert.equal(await visible(), 'screen,terminal,artifacts', 'switching to a permanent tab drops both');
   assert.equal(await view.executeJavaScript('window.kept'), 1, 'switching pages does not reload Hermes Desktop');
   assert.equal(canvasView(), view, 'one Canvas view serves every page');
@@ -196,7 +198,8 @@ const listen = (handler) => new Promise(resolve => { const s = http.createServer
   // Scout: his own name opens his Bot settings, remembered for him.
   await pick('1002'); await until(async () => (await state()).selectedBotId === '1002', 'Scout selected'); await nameOpens(true);
   assert.equal(await run(`${name}.getAttribute('aria-label')`), 'Scout menu');
-  await openPage(); await showing('settings'); await until(() => view.getURL() === `${address}#/settings`, '#/settings');
+  await openPage(); await showing('settings'); await until(() => view.getURL() === pageUrl(address, 'gb-scout', '#/settings'), '#/settings');
+  await view.executeJavaScript('window.kept = 1');
   await until(() => saved().canvasTabs?.['1002'] === 'settings', 'the page tab is remembered for Scout');
   // Arrow keys cross the visible tabs, including the two pages; reaching a permanent tab removes both.
   await run(`document.getElementById('canvas-artifacts').focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))`);
@@ -208,9 +211,9 @@ const listen = (handler) => new Promise(resolve => { const s = http.createServer
   // Hermes Desktop closes its Cron overlay by navigating; picking the tab again reopens it.
   await openPage(); await run(`document.getElementById('canvas-cron').click()`); await showing('cron');
   await view.executeJavaScript(`location.hash = '#/'`);
-  await until(() => view.getURL() === `${address}#/`, 'overlay closed');
+  await until(() => view.getURL() === pageUrl(address, 'gb-scout', '#/'), 'overlay closed');
   await run(`document.getElementById('canvas-cron').click()`);
-  await until(() => view.getURL() === `${address}#/cron`, 'cron reopened');
+  await until(() => view.getURL() === pageUrl(address, 'gb-scout', '#/cron'), 'cron reopened');
   assert.equal(await view.executeJavaScript('window.kept'), 1);
 
   // Page tabs are remembered per bot like the others.
@@ -218,7 +221,7 @@ const listen = (handler) => new Promise(resolve => { const s = http.createServer
   assert.equal(await visible(), 'screen,terminal,artifacts');
   await pick('1002'); await showing('cron');
   assert.equal(await visible(), 'screen,terminal,artifacts,settings,cron');
-  await until(() => view.getURL() === `${address}#/cron`, 'cron again');
+  await until(() => view.getURL() === pageUrl(address, 'gb-scout', '#/cron'), 'cron again');
 
   // If Hermes Desktop goes away the canvas falls back to Browser but keeps the choice.
   statusUp = false; await run(`workspace.command('webapp-retry')`);
@@ -245,7 +248,7 @@ const listen = (handler) => new Promise(resolve => { const s = http.createServer
   await nameOpens(true);
   await run(`document.getElementById('canvas-cron').click()`); await showing('cron');
   const linked = await until(canvasView, 'private canvas view');
-  await until(() => linked.getURL() === `${privateAddress}#/cron` && !linked.isLoading(), 'private cron page');
+  await until(() => linked.getURL() === pageUrl(privateAddress, 'gb-scout', '#/cron') && !linked.isLoading(), 'private cron page');
   assert.equal(await linked.executeJavaScript('document.title'), 'Hermes Desktop', 'the Canvas view got the link’s credential');
   assert.equal(await linked.executeJavaScript('typeof workspace'), 'undefined', 'no Workspace bridge in the Canvas view');
   assert.equal(JSON.stringify(saved()).includes('K'.repeat(43)), false, 'the credential is never saved');

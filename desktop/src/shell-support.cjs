@@ -257,13 +257,32 @@ function resolveChatSurface(choice, webappStatus, nativeConfigured = false) {
 function usableSurfaces({ telegram = true, webapp = false, nativeConfigured = false } = {}) {
   return ['telegram', 'hermes-desktop', 'native'].filter((surface) => ({ telegram, 'hermes-desktop': webapp, native: nativeConfigured })[surface]);
 }
-// A bot's own choice while it is usable, else the global setting; a row without Telegram
-// takes its first usable surface instead. Nothing here writes the choice.
+// A bot's own choice while it is usable, else the global setting. A linked bot may open the
+// global Hermes choice even before its address works; an unlinked bot never inherits it. A row
+// without Telegram takes its first usable surface instead. Nothing here writes the choice.
 function surfaceForBot(choice, globalChoice, context = {}) {
   const usable = usableSurfaces(context);
   if (usable.includes(choice)) return choice;
   const fallback = resolveChatSurface(globalChoice, context.webappStatus, !!context.nativeConfigured);
-  return fallback === 'telegram' && usable.length && !usable.includes('telegram') ? usable[0] : fallback;
+  if (fallback === 'hermes-desktop' && context.webappLinked) return fallback;
+  if (usable.includes(fallback)) return fallback;
+  return usable.includes('telegram') ? 'telegram' : usable[0] || fallback;
+}
+// Bot/profile names line up after case and punctuation are dropped; server profile names may carry
+// one leading gb-. Exactly one candidate may match, or the bot stays unlinked.
+const normalizeHermesLinkName = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+function matchingHermesProfile(botName, profiles) {
+  const wanted = normalizeHermesLinkName(botName);
+  if (!wanted || !Array.isArray(profiles)) return '';
+  const matches = profiles.filter((profile) => normalizeHermesLinkName(String(profile || '').replace(/^gb-/i, '')) === wanted);
+  return matches.length === 1 ? String(matches[0]).trim() : '';
+}
+// A stored link is enough while the gateway's served set is unknown (an older Hermes or a single-profile
+// gateway reports none). Once the set is known, a missing profile must never fall back to another one.
+function servedHermesProfile(profile, profiles) {
+  const name = String(profile || '').trim();
+  if (!name) return '';
+  return !Array.isArray(profiles) || profiles.includes(name) ? name : '';
 }
 // A bot's flags for each gateway row: unread in Telegram or in its native conversation; waiting on an open
 // approval or question there, or (on every row) on a tab handed back to you.
@@ -320,4 +339,4 @@ function createPointerFeed({ activeMs = 50, idleMs = 100, stillAfterMs = 2500, n
   };
 }
 
-module.exports = { sameOriginWindow, queueWithDeadline, resolveChatSurface, usableSurfaces, surfaceForBot, inboxRow, canvasStripTabs, keepBots, plainLine, writePrivateJson, normalizePreferences, coalesce, createSaver, createRetry, hostAllowed, fileUrlMatches, linuxTrayUsable, pollTier, watchChange, tailscaleSshHost, tailscaleSshHostAsync, createPointerFeed, createFeaturePoller };
+module.exports = { sameOriginWindow, queueWithDeadline, resolveChatSurface, usableSurfaces, surfaceForBot, matchingHermesProfile, servedHermesProfile, inboxRow, canvasStripTabs, keepBots, plainLine, writePrivateJson, normalizePreferences, coalesce, createSaver, createRetry, hostAllowed, fileUrlMatches, linuxTrayUsable, pollTier, watchChange, tailscaleSshHost, tailscaleSshHostAsync, createPointerFeed, createFeaturePoller };

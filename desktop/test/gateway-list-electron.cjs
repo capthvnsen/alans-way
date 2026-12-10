@@ -17,7 +17,7 @@ if (!process.versions.electron) {
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'gateway-list-electron-'));
     const mock = await createMock({ key: KEY }).listen();
     const webapp = http.createServer((req, res) => {
-      if (req.url === '/api/status') { res.setHeader('Content-Type', 'application/json'); return res.end('{"version":"0.23.0"}'); }
+      if (req.url === '/api/status') { res.setHeader('Content-Type', 'application/json'); return res.end('{"version":"0.23.0","gateway_shared_with":["default","gb-alan","gb-scout-research-assistant"]}'); }
       res.setHeader('Content-Type', 'text/html'); res.end('<!doctype html><title>Webapp fixture</title><main>Webapp</main>');
     });
     await new Promise((resolve) => webapp.listen(0, 'localhost', resolve));
@@ -242,6 +242,7 @@ if (!process.versions.electron) {
       assert.equal(await chips(row('1002')), 'telegram');
       assert.equal(await run(`document.getElementById('chat-name').getAttribute('aria-label').includes('Unread')`), false);
       await choose('hermes-desktop'); await showing('hermes-desktop', '1002');
+      await until(() => !webappView.isLoading() && new URL(webappView.getURL()).searchParams.get('profile') === 'gb-scout-research-assistant', 'Scout profile loaded');
       await telegramView.executeJavaScript('window.kept = "telegram"');
       const apart = () => run(`(() => { const [t, p] = ['bots-show', 'chat-pill'].map(id => document.getElementById(id).getBoundingClientRect()); return t.right <= p.left; })()`);
       assert.equal(await run(`getComputedStyle(document.getElementById('bots-show')).display`), 'none', 'the chat header has no toggle while the agent list shows');
@@ -252,7 +253,9 @@ if (!process.versions.electron) {
         await go('1001', 'native');
         await go('1002', 'hermes-desktop');
       }
-      assert.equal(await webappView.executeJavaScript('window.kept'), 'webapp', 'webapp view kept alive');
+      assert.equal(webappView.isDestroyed(), false, 'one webapp view is reused across profile switches');
+      assert.equal(webContents.getAllWebContents().filter((c) => c.session === session.fromPartition('persist:hermes-webapp') && !c.isDestroyed()).length, 1, 'no extra webapp view');
+      await until(() => !webappView.isLoading() && new URL(webappView.getURL()).searchParams.get('profile') === 'gb-scout-research-assistant', 'Scout profile back');
       assert.equal(await telegramView.executeJavaScript('window.kept'), 'telegram', 'telegram view kept alive');
 
       // A's own conversation: a draft and a scroll position survive switching bots.

@@ -83,6 +83,10 @@ function installHidden() {
   const proto = electron.BrowserWindow.prototype, nativeVisible = proto.isVisible, nativeHide = proto.hide;
   if (process.platform === 'darwin') { app.dock?.hide(); app.setActivationPolicy('accessory'); }
   app.commandLine.appendSwitch('use-mock-keychain'); // a Keychain prompt is a window too
+  // A hidden window is occluded to Chromium; keep its rAF-driven layout and paint pipeline alive.
+  app.commandLine.appendSwitch('disable-background-timer-throttling');
+  app.commandLine.appendSwitch('disable-renderer-backgrounding');
+  app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
   simulateWindows();
   silenceNativeUi();
   // Last line of defence: if anything natively shows a window despite the above, hide it and fail loudly.

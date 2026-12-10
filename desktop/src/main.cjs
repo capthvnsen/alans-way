@@ -5,7 +5,7 @@ bootTimer.mark('process-start');
 const { SSH_OPTIONS: TAILNET_SSH_OPTIONS, hermesWebappUrl, sshTailscaleNameError } = require('./tailnet.cjs');
 const { createWebappSignIn, signInToWebapp, SIGN_IN_ERRORS } = require('./webapp-signin.cjs');
 const { createWebappLink, createLaunchWatch, launchFragment } = require('./webapp-link.cjs');
-const { chatOnlyLaunchFragment, chatOnlyTarget, installChatOnly } = require('./webapp-chat-only.cjs');
+const { chatOnlyLaunchFragment, chatOnlyTarget, installChatOnly, webappProfileTarget } = require('./webapp-chat-only.cjs');
 const { authorizeBot, approvalIdentity, registryFile } = require('./bot-auth.cjs');
 const { app, BrowserWindow, WebContentsView, webContents, ipcMain, Menu, Tray, Notification, dialog, clipboard, shell, nativeTheme, screen, nativeImage, session, powerMonitor, net, protocol, systemPreferences, safeStorage } = require('electron');
 const { ACCELERATORS } = require('./workspace-shortcuts.cjs');
@@ -19,7 +19,7 @@ const crypto = require('node:crypto');
 const { spawn, execFileSync } = require('node:child_process');
 const { pageReadFailure, readCapped, normalizeUrl, agentPageUrl, agentHostBarrier, faviconTarget, faviconQueue, redactTabForBot, continuedOnVm, cdpMethodError, parseRemoteUrl, isSshTarget, normalizeHost, requireActor: requireActorCore, requireAgentRead, requireAgentClaim, takeoverDelay, reviewedHandoff, isAuthorized, sanitizeBots, errorMessage, TAB_UNRESPONSIVE_MESSAGE, requireResponsiveTab, clearUnresponsiveTab, followVmRemoteUrl, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, cdpChallengeSafe } = require('./core.cjs');
 const { createAvatarStore, AVATAR_SCHEME } = require('./avatar-store.cjs');
-const { sameOriginWindow, queueWithDeadline, resolveChatSurface, usableSurfaces, surfaceForBot, inboxRow, canvasStripTabs, keepBots, writePrivateJson, normalizePreferences, coalesce, createSaver, createRetry, hostAllowed, fileUrlMatches, linuxTrayUsable, pollTier, watchChange, tailscaleSshHost, tailscaleSshHostAsync, createPointerFeed, createFeaturePoller } = require('./shell-support.cjs');
+const { sameOriginWindow, queueWithDeadline, resolveChatSurface, usableSurfaces, surfaceForBot, matchingHermesProfile, servedHermesProfile, inboxRow, canvasStripTabs, keepBots, writePrivateJson, normalizePreferences, coalesce, createSaver, createRetry, hostAllowed, fileUrlMatches, linuxTrayUsable, pollTier, watchChange, tailscaleSshHost, tailscaleSshHostAsync, createPointerFeed, createFeaturePoller } = require('./shell-support.cjs');
 const { buildAgentPrompt } = require('./agent-prompt.cjs');
 const { shouldOnboard, pinOnboarding, cloudStep, nextCloudStep, setCloudStep } = require('./onboarding.cjs');
 const { ONBOARDING_SETUP_GUIDE_URL } = require('./onboarding-copy.cjs');
@@ -167,7 +167,7 @@ let activeTabId = 'home', canvasTab = 'browser', activeVpsTabId = '', apiError =
 // shows the DOM surface (the Telegram view then measures to zero and hides);
 // 'native' shows Alan's native chat on the Hermes Sessions API.
 let canvasReturn = 'browser';
-let nativeChat = null, unifiedChat = null, hermesHub = null, gatewayLink = null, chatTarget = 'telegram', webappStatus = 'unconfigured', webappTarget = '', webappSignInError = '', webappSignInTried = false, webappPrivate = false, webappLinkTrying = false, webappLinkFailure = '', webappLinkStale = false, canvasView = null, canvasPage = '';
+let nativeChat = null, unifiedChat = null, hermesHub = null, gatewayLink = null, chatTarget = 'telegram', webappStatus = 'unconfigured', webappTarget = '', webappProfiles = null, webappViewProfile = '', webappSignInError = '', webappSignInTried = false, webappPrivate = false, webappLinkTrying = false, webappLinkFailure = '', webappLinkStale = false, canvasView = null, canvasPage = '';
 // Hermes opens its API (8642) and Hermes Desktop (9120) only on the server's loopback: when a chat address points at this
 // computer and a server SSH login is saved, the app holds the port forward itself.
 const webappLink = createWebappLink({ run: sshRun, log: (text) => mainLog().write('hermes-webapp', text),
@@ -258,7 +258,7 @@ let pointerFeed, activityTimer, idleTimer, captchaTimer, onlineTimer;
 let activityLoopWake = () => {};
 
 function readPreferences() {
-  const defaults = { bots: [], order: [], hidden: [], selectedBotId: '', accountId: '', remoteUrl: '', hermesWebappUrl: '', chatSurface: '', nativeTransport: '', remotePlatform: 'linux', chatWidth: 490, showBots: true, showBrowser: true, savedTabs: [], avatarLibrary: [], avatarPreferences: {}, locationDefault: 'approximate', sitePermissions: {}, browserExtensions: [], vpsBrowser: {}, agentIdleMinutes: 15, agentLastTabs: {}, canvasTabs: {}, chatSurfaces: {}, nativeSessions: {}, unifiedThread: false, unifiedThreads: {}, handoffs: [], downloads: [], updateSnoozedUntil: 0, releaseChannel: 'stable', vmUpdates: {}, versionCache: {}, desktopTrustedBots: [],
+  const defaults = { bots: [], order: [], hidden: [], selectedBotId: '', accountId: '', remoteUrl: '', hermesWebappUrl: '', chatSurface: '', nativeTransport: '', remotePlatform: 'linux', chatWidth: 490, showBots: true, showBrowser: true, savedTabs: [], avatarLibrary: [], avatarPreferences: {}, locationDefault: 'approximate', sitePermissions: {}, browserExtensions: [], vpsBrowser: {}, agentIdleMinutes: 15, agentLastTabs: {}, canvasTabs: {}, chatSurfaces: {}, botHermes: {}, nativeSessions: {}, unifiedThread: false, unifiedThreads: {}, handoffs: [], downloads: [], updateSnoozedUntil: 0, releaseChannel: 'stable', vmUpdates: {}, versionCache: {}, desktopTrustedBots: [],
     overseerBots: String(process.env.HERMES_OVERSEER_BOTS || '').split(',').map((id) => id.trim()).filter((id) => id && id.length <= 100) };
   const file = path.join(app.getPath('userData'), 'preferences.json');
   let text;
@@ -456,6 +456,33 @@ function syncVpsPolling() {
 }
 const nameForBot = (id) => prefs?.bots.find((bot) => bot.id === id)?.name || '';
 const isOverseer = (botId) => Array.isArray(prefs?.overseerBots) && prefs.overseerBots.includes(botId);
+// The gateway's served set is null while unknown: older Hermes versions and single-profile
+// gateways do not report it, and a stored link is still better than losing Hermes Desktop there.
+const storedHermesProfile = (id) => {
+  if (!id) return '';
+  if (id === 'hermes') return 'default';
+  return servedHermesProfile(prefs.botHermes?.[id]?.profile, webappProfiles);
+};
+// A link still counts while the address is empty so the Hermes pane can explain what is missing.
+const linkedHermesProfile = (id) => storedHermesProfile(id);
+const webappChatTarget = () => {
+  const profile = linkedHermesProfile(chatBotId());
+  return webappTarget && profile ? webappProfileTarget(chatOnlyTarget(webappTarget), profile) : '';
+};
+// Auto-link only writes a missing key. A present key — even the empty profile the None choice
+// writes — is a user choice and is never rewritten.
+function autoLinkHermesProfiles() {
+  if (!Array.isArray(webappProfiles) || !prefs?.bots?.length) return false;
+  let changed = false;
+  const links = { ...(prefs.botHermes || {}) };
+  for (const bot of prefs.bots) {
+    if (Object.hasOwn(links, bot.id)) continue;
+    const profile = matchingHermesProfile(bot.name, webappProfiles);
+    if (profile) { links[bot.id] = { profile }; changed = true; }
+  }
+  if (changed) { prefs.botHermes = links; savePreferencesSoon(); }
+  return changed;
+}
 async function remoteRequest(id, operation, body, { human = true, botId = prefs.selectedBotId || 'shared' } = {}) {
   const result = await vpsBrowser.request(`/v1/tabs/${id}${operation ? '/' + operation : ''}`, body === undefined ? 'GET' : 'POST', body, {human, botId, botName: nameForBot(botId)});
   const tab = result.tab || (result.id ? result : null); if (tab) vpsTabs.set(tab.id, tab);
@@ -477,7 +504,7 @@ function selectAgent(id) {
 }
 // Hermes Desktop pages need an address that signs in with cookies, or a one-use link already opened in the chat view
 // (see loadPrivateCanvasPage).
-const webappCanvas = () => !!webappTarget && (webappPrivate ? webappStatus === 'ready' : !['unconfigured', 'unreachable', 'needs-link'].includes(webappStatus));
+const webappCanvas = () => !!webappTarget && !!linkedHermesProfile(chatBotId()) && (webappPrivate ? webappStatus === 'ready' : !['unconfigured', 'unreachable', 'needs-link'].includes(webappStatus));
 // The Canvas tab on screen; a saved Hermes Desktop tab shows the browser while that is unavailable.
 const shownCanvas = () => CANVAS_PAGES[canvasTab] && !webappCanvas() ? 'browser' : canvasTab;
 const shownTabId = () => shownCanvas() === 'browser' ? activeTabId : '';
@@ -615,7 +642,7 @@ function getState() {
     // activeTabId keeps its wire meaning for the renderer: the surface on screen, 'vps' for Bot screen.
     canvasTab: shownCanvas(), canvasStrip: canvasStripTabs(shownCanvas(), webappCanvas()), webappCanvas: webappCanvas(), terminals: terminals.ids(), terminalNote, tunnelNote: sshForward.note(), activeTabId: shownCanvas() === 'screen' ? 'vps' : shownTabId(), activeVpsTabId, browserTabHost: shownCanvas() === 'screen' && vpsTabs.has(activeVpsTabId) ? 'vps' : HOST_LABEL, browserContentsId: (() => { const contents = tabs.get(shownTabId())?.view?.webContents; return contents && !contents.isDestroyed() ? contents.id : null; })(), browserTabId: shownCanvas() === 'screen' && vpsTabs.has(activeVpsTabId) ? activeVpsTabId : activeTabId, avatarLibrary: avatarStore.publicLibrary(), avatarPreferences: prefs.avatarPreferences,
     locationDefault: prefs.locationDefault, sitePermissions: prefs.sitePermissions, extensions: extensionStore?.list() || [], downloads: downloadStore.list(),
-    chatTarget, unifiedThread: prefs.unifiedThread === true, hermes: hermesSummary(), chatSurface: resolveChatSurface(prefs.chatSurface, webappStatus, !!nativeChat?.configured), hermesWebappUrl: prefs.hermesWebappUrl, webappStatus, nativeChat: nativeChat?.summary() || { configured: false }, nativeKeyFiles: keyFiles({ fs, home: os.homedir() }),
+    chatTarget, unifiedThread: prefs.unifiedThread === true, hermes: hermesSummary(), chatSurface: resolveChatSurface(prefs.chatSurface, webappStatus, !!nativeChat?.configured), hermesWebappUrl: prefs.hermesWebappUrl, webappStatus, hermesProfiles: Array.isArray(webappProfiles) ? [...webappProfiles] : [], botHermes: Object.fromEntries(Object.entries(prefs.botHermes || {}).map(([id, link]) => [id, { profile: String(link?.profile || '') }])), nativeChat: nativeChat?.summary() || { configured: false }, nativeKeyFiles: keyFiles({ fs, home: os.homedir() }),
     webappSignIn: webappTarget ? webappSignIn.username(new URL(webappTarget).origin) : '', webappSignInError, webappPrivate, webappLinkTrying, webappLinkFailure, webappLinkStale,
     chatBotId: chatBotId(), hermesBot: builtinBot() ? { id: 'hermes', name: hermesBotName() } : null,
     recording: recording ? { tabId: recording.tabId, steps: recording.steps.length, startedAt: recording.startedAt } : null, recordings: recordings.list(),
@@ -740,7 +767,7 @@ function openTelegramLink(value, activate = true) {
 const builtinBot = () => !prefs.bots.length && (!!prefs.hermesWebappUrl || !!nativeChat?.configured);
 const chatBotId = () => prefs.bots.length ? prefs.selectedBotId : builtinBot() ? 'hermes' : '';
 const chatBotIds = () => prefs.bots.length ? prefs.bots.map((bot) => bot.id) : builtinBot() ? ['hermes'] : [];
-const surfaceContext = (id) => ({ telegram: id !== 'hermes', webapp: !!prefs.hermesWebappUrl, nativeConfigured: !!nativeChat?.configured, webappStatus });
+const surfaceContext = (id) => { const linked = !!linkedHermesProfile(id); return { telegram: id !== 'hermes', webapp: !!prefs.hermesWebappUrl && linked, webappLinked: linked, nativeConfigured: !!nativeChat?.configured, webappStatus }; };
 const botSurface = (id) => surfaceForBot(prefs.chatSurfaces[id], prefs.chatSurface, surfaceContext(id));
 function hermesBotName() {
   try { const host = new URL(prefs.hermesWebappUrl || nativeChat?.summary().address).hostname; return `Hermes on ${/^[\d.]+$|^\[/.test(host) ? host : host.split('.')[0]}`; }
@@ -763,7 +790,7 @@ function showUnified(id) {
 }
 const applySurface = () => {
   const bot = chatBotId();
-  if (unifiedPreferred(bot)) showUnified(bot);
+  if (unifiedPreferred(bot)) { showUnified(bot); syncWebappWindows(linkedHermesProfile(bot)); }
   else showSurface(botSurface(bot));
 };
 function rememberNativeSession() {
@@ -789,7 +816,40 @@ function notifyWaiting(native) {
   waitingBots = now;
 }
 function syncWebapp() {
-  if (chatTarget === 'webapp' && !webappView && webappStatus === 'reachable') createWebappView(chatOnlyTarget(webappTarget));
+  const profile = linkedHermesProfile(chatBotId()), target = webappChatTarget();
+  syncWebappWindows(profile);
+  if (!profile || !target) return;
+  if (webappStatus === 'needs-link') startWebappLink(webappTarget);
+  if (!webappView) {
+    if (chatTarget === 'webapp' && webappStatus === 'reachable') createWebappView(target, profile);
+    return;
+  }
+  if (webappViewProfile !== profile && ['reachable', 'sign-in', 'ready'].includes(webappStatus)) {
+    webappViewProfile = profile;
+    webappView.webContents.loadURL(target).catch(() => {});
+  }
+}
+// Pop-outs are separate windows but still views of the selected bot. Retarget their current route
+// when the bot's profile changes; an unlinked bot keeps none of them open.
+function syncWebappWindows(profile) {
+  for (const popup of [...webappWindows]) {
+    if (popup.isDestroyed()) { webappWindows.delete(popup); continue; }
+    if (!profile) { popup.close(); continue; }
+    try {
+      const url = new URL(popup.webContents.getURL());
+      if (url.origin !== new URL(webappTarget).origin) continue;
+      if (url.pathname.endsWith('/webapp/launch') || url.pathname.endsWith('/webapp/window')) {
+        // A credential handoff reads its fragment once, so it cannot be retargeted after the fact.
+        const handoff = new URLSearchParams(new URLSearchParams(url.hash.slice(1)).get('query') || '');
+        if (handoff.get('profile') !== profile) popup.close();
+        continue;
+      }
+      if (url.searchParams.get('profile') !== profile) {
+        url.searchParams.set('profile', profile);
+        popup.webContents.loadURL(url.href).catch(() => {});
+      }
+    } catch {}
+  }
 }
 // A Webapp without sign-in opens only through the one-use link `hermes webapp --no-open`
 // prints; its credential then lives in this view's sessionStorage, never on disk here.
@@ -798,18 +858,21 @@ function openWebappLink(link) {
   if (!String(link ?? '').trim()) throw new Error('Nothing was pasted. Copy the one-use link that hermes webapp --no-open prints on the Hermes host, then paste it here.');
   // The host prints its own address; a tunnel may forward it to another local port, so only the fragment is used.
   const pasted = launchFragment(link);
-  const fragment = chatOnlyLaunchFragment(pasted);
+  const profile = linkedHermesProfile(chatBotId());
+  if (!profile) throw new Error('Link a Hermes profile to this bot first.');
+  const fragment = chatOnlyLaunchFragment(pasted, profile);
   if (!fragment) throw new Error('No one-use link was found in what was pasted. Copy the whole http://…/webapp/launch#ticket=… line that hermes webapp --no-open prints on the Hermes host.');
   const launch = new URL(`webapp/launch${fragment}`, webappTarget);
   unifiedChat?.hide(); chatTarget = 'webapp'; webappLinkStale = false;
-  if (webappView) webappView.webContents.loadURL(launch.href).catch(() => {});
-  else createWebappView(launch.href);
+  if (webappView) { webappViewProfile = profile; webappView.webContents.loadURL(launch.href).catch(() => {}); }
+  else createWebappView(launch.href, profile);
 }
-function createWebappView(url) {
-  webappView = guardedWebappView(url, (status) => { webappStatus = status; webappLinkTrying = false; webappLinkStale = false; applyLayout(); broadcast(); }, (view) => {
+function createWebappView(url, profile = linkedHermesProfile(chatBotId())) {
+  webappViewProfile = profile;
+  webappView = guardedWebappView(url, (status) => { webappStatus = status; webappLinkTrying = false; webappLinkStale = false; syncWebapp(); applyLayout(); broadcast(); }, (view) => {
     // The launch page never led anywhere: the ticket was already used or has expired. Drop the hidden view so the next link starts clean.
     if (webappView !== view) return;
-    win.contentView.removeChildView(view); view.webContents.close(); webappView = null;
+    win.contentView.removeChildView(view); view.webContents.close(); webappView = null; webappViewProfile = '';
     webappStatus = 'needs-link'; webappLinkTrying = false; webappLinkStale = true;
     applyLayout(); broadcast();
   });
@@ -831,10 +894,11 @@ function startWebappLink(target) {
 }
 // The Canvas view shares the chat view's partition, so one cookie sign-in serves both.
 function syncCanvasView() {
-  const page = CANVAS_PAGES[shownCanvas()] || '';
-  if (page && webappStatus !== 'checking' && page !== canvasPage) {
-    const url = new URL(page, webappTarget).href;
-    canvasPage = page;
+  const page = CANVAS_PAGES[shownCanvas()] || '', profile = linkedHermesProfile(chatBotId());
+  const key = page && profile ? `${profile}\n${page}` : '';
+  if (key && webappStatus !== 'checking' && key !== canvasPage) {
+    const url = new URL(page, webappProfileTarget(webappTarget, profile)).href;
+    canvasPage = key;
     if (webappPrivate) loadPrivateCanvasPage(url).catch(() => {});
     else if (canvasView) canvasView.webContents.loadURL(url).catch(() => {});
     else canvasView = guardedWebappView(url);
@@ -904,49 +968,82 @@ function guardedWebappView(url, report = () => {}, onStaleLaunch = null) {
   contents.loadURL(url).catch(() => {});
   return view;
 }
+// Sends the saved password only to its own origin. The Webapp need not be open: profile
+// discovery itself is behind the same sign-in on a gated host.
+async function useSavedWebappSignIn(target) {
+  const saved = target && webappSignIn.read(new URL(target).origin);
+  if (!saved) return null;
+  webappSignInTried = true;
+  const failure = await signInToWebapp((url, init) => session.fromPartition(WEBAPP_PARTITION).fetch(url, init), target, saved);
+  if (target !== webappTarget) return null;
+  webappSignInError = failure && SIGN_IN_ERRORS[failure];
+  return webappSignInError;
+}
 // Signs in with the saved password and reloads the Webapp; on failure the Webapp's own
 // form stays up and the reason shows in Settings.
 async function signInWebapp() {
-  const target = webappTarget, saved = target && !webappPrivate && webappSignIn.read(new URL(target).origin);
-  if (!saved) return '';
-  webappSignInTried = true;
-  const failure = await signInToWebapp((url, init) => session.fromPartition(WEBAPP_PARTITION).fetch(url, init), target, saved);
-  if (target !== webappTarget) return '';
-  webappSignInError = failure && SIGN_IN_ERRORS[failure];
+  const target = webappTarget, failure = webappPrivate ? null : await useSavedWebappSignIn(target);
+  if (failure === null) return '';
   // The Canvas view shares the partition, so it reopens its page with the new cookie too.
-  if (!failure) { webappView?.webContents.loadURL(chatOnlyTarget(target)).catch(() => {}); canvasPage = ''; applyLayout(); }
+  if (!failure) {
+    const url = webappChatTarget(); if (url) webappView?.webContents.loadURL(url).catch(() => {}); canvasPage = ''; applyLayout();
+    if (!Array.isArray(webappProfiles)) await checkWebapp(false);
+  }
   broadcast();
-  return webappSignInError;
+  return failure;
 }
 // Runs at startup, when the address changes, on Try again and every 30 seconds while
 // unreachable, never on a live view.
-async function checkWebapp() {
+async function checkWebapp(allowSignIn = true) {
   const target = hermesWebappUrl(prefs.hermesWebappUrl);
   if (target !== webappTarget) {
     for (const view of [webappView, canvasView].filter(Boolean)) { win.contentView.removeChildView(view); view.webContents.close(); }
     for (const popup of [...webappWindows]) popup.close();
-    webappView = canvasView = null; canvasPage = '';
+    webappView = canvasView = null; webappViewProfile = ''; canvasPage = '';
   }
+  if (target !== webappTarget) webappProfiles = null;
   webappTarget = target;
   webappStatus = target ? 'checking' : 'unconfigured';
   applyLayout(); broadcast();
   if (!target) return;
-  let reachable = false, needsLink = false;
-  try {
-    const reply = await session.fromPartition(WEBAPP_PARTITION).fetch(new URL('api/status', target), { signal: AbortSignal.timeout(5000), cache: 'no-store' });
-    const body = reply.ok ? await reply.json() : {};
-    reachable = typeof body.version === 'string';
-    needsLink = body.auth_required === false;
-  } catch {}
+  const surfaceBefore = botSurface(chatBotId());
+  const readStatus = async () => {
+    try {
+      const reply = await session.fromPartition(WEBAPP_PARTITION).fetch(new URL('api/status', target), { signal: AbortSignal.timeout(5000), cache: 'no-store' });
+      const body = reply.ok ? await reply.json() : {};
+      let profiles = null;
+      if (Array.isArray(body.gateway_shared_with)) {
+        const served = [...new Set(body.gateway_shared_with.map((name) => String(name || '').trim()).filter((name) => name && name.length <= 100))];
+        profiles = served.length ? served : null;
+      }
+      const anonymous = !Array.isArray(body.gateway_shared_with) && !Array.isArray(body.profiles);
+      return { reachable: typeof body.version === 'string', needsLink: body.auth_required === false, gated: body.auth_required === true, anonymous, profiles };
+    } catch { return { reachable: false, needsLink: false, gated: false, anonymous: false, profiles: null }; }
+  };
+  let status = await readStatus();
+  // A gated Webapp names its profiles only after sign-in. Use the saved sign-in here, before
+  // any bot's chat view exists, so discovery never has to open the default profile first.
+  if (allowSignIn && !webappSignInTried && status.reachable && status.gated && status.anonymous) {
+    const failure = await useSavedWebappSignIn(target);
+    if (failure === '' && target === webappTarget) {
+      const signedIn = await readStatus();
+      if (signedIn.reachable) status = signedIn;
+    }
+  }
+  let { reachable, needsLink, profiles } = status;
   if (target !== webappTarget) return;
+  webappProfiles = reachable ? profiles : webappProfiles;
   webappStatus = !reachable ? 'unreachable' : needsLink && !webappView ? 'needs-link' : 'reachable';
   webappPrivate = needsLink;
-  if (webappStatus === 'needs-link') startWebappLink(target); else { webappLinkTrying = false; if (!needsLink) webappLinkFailure = ''; }
-  if (chatTarget === 'telegram') applySurface();
-  if (reachable && webappView) webappView.webContents.loadURL(chatOnlyTarget(target)).catch(() => {});
+  autoLinkHermesProfiles();
+  if (webappStatus === 'needs-link' && linkedHermesProfile(chatBotId())) startWebappLink(target); else { webappLinkTrying = false; if (!needsLink || !linkedHermesProfile(chatBotId())) webappLinkFailure = ''; }
+  if (botSurface(chatBotId()) !== surfaceBefore || chatTarget === 'telegram') applySurface();
+  const url = webappChatTarget();
+  if (reachable && webappView && url) webappView.webContents.loadURL(url).catch(() => {});
   if (reachable && canvasView) canvasPage = '';
   syncWebapp();
   applyLayout(); broadcast();
+  return webappSignInError;
 }
 function configureContents(contents, isTelegram = false) {
   contents.setWindowOpenHandler((details) => {
@@ -2575,7 +2672,7 @@ function registerIpc() {
       }
       case 'show-telegram': unifiedChat?.hide(); chatTarget = 'telegram'; broadcast(); break;
       case 'show-hermes': unifiedChat?.hide(); chatTarget = 'hermes'; broadcast(); break;
-      case 'show-webapp': unifiedChat?.hide(); chatTarget = 'webapp'; syncWebapp(); broadcast(); break;
+      case 'show-webapp': if (!usableSurfaces(surfaceContext(chatBotId())).includes('hermes-desktop')) throw new Error('Link a Hermes profile to this bot first.'); showSurface('hermes-desktop'); broadcast(); break;
       case 'show-native': showSurface('native'); broadcast(); break;
       case 'webapp-retry': webappLink.reset(); await checkWebapp(); break;
       case 'native-import-key': {
@@ -2589,14 +2686,14 @@ function registerIpc() {
         if (webappPrivate) throw new Error('This server opens with a one-use link, so it needs no username or password.');
         webappSignIn.save(new URL(webappTarget).origin, value.username, value.password);
         webappSignInError = ''; webappSignInTried = false; broadcast();
-        const failure = webappView ? await signInWebapp() : (await checkWebapp(), '');
+        const failure = webappView ? await signInWebapp() : await checkWebapp();
         if (failure) throw new Error(failure);
         break;
       }
       case 'webapp-sign-out':
         webappSignIn.forget(); webappSignInError = ''; webappSignInTried = true;
         await session.fromPartition(WEBAPP_PARTITION).clearStorageData();
-        webappView?.webContents.loadURL(chatOnlyTarget(webappTarget)).catch(() => {});
+        { const url = webappChatTarget(); if (url) webappView?.webContents.loadURL(url).catch(() => {}); }
         canvasPage = ''; applyLayout(); broadcast(); break;
       case 'sort-bots': prefs.order = Array.isArray(value.ids) ? value.ids.filter((id) => prefs.bots.some((bot) => bot.id === id)) : prefs.order; savePreferences(); break;
       case 'bot-sort': if (['recent', 'alpha', 'manual'].includes(value.mode)) { prefs.botSort = value.mode; savePreferences(); } break;
@@ -2666,6 +2763,16 @@ function registerIpc() {
           next.hermesWebappUrl = hermesWebappUrl(value.hermesWebappUrl);
           if (!next.hermesWebappUrl && value.hermesWebappUrl.trim()) throw new Error('Enter an https://….ts.net address, or http://127.0.0.1:9120 together with your server’s SSH address.');
         }
+        if (value.botHermes && typeof value.botHermes === 'object' && !Array.isArray(value.botHermes)) {
+          const entries = Object.entries(value.botHermes);
+          if (entries.length !== 1) throw new Error('Choose one bot’s Hermes profile at a time.');
+          const [id, link] = entries[0];
+          if (!next.bots.some((bot) => bot.id === id)) throw new Error('Telegram bot not found. Sync your bot list and try again.');
+          const profile = String(link?.profile || '').trim();
+          if (profile && !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(profile)) throw new Error('Choose a Hermes profile from the list.');
+          if (profile && Array.isArray(webappProfiles) && !webappProfiles.includes(profile)) throw new Error('That Hermes profile is not served by this gateway.');
+          next.botHermes = { ...(next.botHermes || {}), [id]: { profile } };
+        }
         if (Number.isFinite(value.chatWidth)) next.chatWidth = Math.max(320, Math.min(680, value.chatWidth));
         for (const field of Object.keys(settingsFieldRevisions)) {
           if (Object.hasOwn(value, field) || (field === 'remoteUrl' && value.vpsBrowser && typeof value.vpsBrowser === 'object')) settingsFieldRevisions[field]++;
@@ -2675,7 +2782,7 @@ function registerIpc() {
         if (addressChanged) { webappSignIn.forget(); webappSignInError = ''; webappSignInTried = false; webappLink.reset(); webappLinkFailure = ''; checkWebapp().catch(error => logError('hermes-webapp', error)); }
         if (nativeConfig) { nativeChat.configure(nativeConfig); unifiedChat?.reload(); }
         if (Object.hasOwn(value, 'compactBeforeSend') || Object.hasOwn(value, 'promptCacheTtl')) pushNativeState();
-        if (Object.hasOwn(value, 'chatSurface') || Object.hasOwn(value, 'unifiedThread') || nativeConfig || (addressChanged && !next.hermesWebappUrl)) applySurface();
+        if (Object.hasOwn(value, 'chatSurface') || Object.hasOwn(value, 'unifiedThread') || value.botHermes || nativeConfig || (addressChanged && !next.hermesWebappUrl)) applySurface();
         if (Object.hasOwn(value, 'releaseChannel')) {
           holdAppInstall(false);
           if (prefs.releaseChannel !== activeReleaseChannel) { update.available = ''; update.tag = ''; update.ready = false; appLatest = ''; }
@@ -3212,7 +3319,7 @@ function registerIpc() {
     if (['connected', 'login', 'locked'].includes(telegramStatus)) telegramRecovery?.reset();
     telegramDiagnostics = value.diagnostics || {};
     if (value.accountId && /^\d+$/.test(value.accountId)) {
-      if (prefs.accountId && prefs.accountId !== value.accountId) { prefs.bots = []; prefs.order = []; prefs.hidden = []; prefs.selectedBotId = ''; prefs.avatarPreferences = {}; }
+      if (prefs.accountId && prefs.accountId !== value.accountId) { prefs.bots = []; prefs.order = []; prefs.hidden = []; prefs.selectedBotId = ''; prefs.avatarPreferences = {}; prefs.botHermes = {}; }
       prefs.accountId = value.accountId;
       const bots = sanitizeBots(value.bots).map((bot) => avatarStore.prepareBot(bot));
       const merged = new Map(prefs.bots.map((bot) => [bot.id, bot]));
@@ -3220,7 +3327,8 @@ function registerIpc() {
       prefs.bots = [...merged.values()];
       terminals.keepOnly(['_', ...prefs.bots.map((bot) => bot.id)]);
       const ids = prefs.bots.map((bot) => bot.id);
-      prefs.chatSurfaces = keepBots(prefs.chatSurfaces, ids); prefs.nativeSessions = keepBots(prefs.nativeSessions, ids); prefs.unifiedThreads = keepBots(prefs.unifiedThreads, ids);
+      prefs.chatSurfaces = keepBots(prefs.chatSurfaces, ids); prefs.botHermes = keepBots(prefs.botHermes, ids); prefs.nativeSessions = keepBots(prefs.nativeSessions, ids); prefs.unifiedThreads = keepBots(prefs.unifiedThreads, ids);
+      autoLinkHermesProfiles();
       if (value.selectedId && prefs.bots.some((bot) => bot.id === value.selectedId)) selectAgent(value.selectedId);
       if (!prefs.selectedBotId && prefs.bots.length && telegramStatus === 'connected') {
         const bot = prefs.bots.find((item) => !prefs.hidden.includes(item.id));

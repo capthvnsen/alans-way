@@ -25,29 +25,41 @@ const until = async (read, why, ms = 15000) => {
   }
 };
 const listen = (handler, host) => new Promise(resolve => { const s = http.createServer(handler); s.listen(0, host, () => resolve(s)); });
+// Main must install its app hooks before Electron is ready; the fixture servers are
+// asynchronous, so the initially unconfigured preferences and main load come first.
+const prefsFile = path.join(profile, 'preferences.json');
+fs.writeFileSync(prefsFile, JSON.stringify({ onboarded: true, preview: false,
+  bots: [{ id: '4242', isBot: true, name: 'Embed fixture' }, { id: '4243', isBot: true, name: 'Embed Echo' }], selectedBotId: '4242' }));
+require('../src/main.cjs');
 
 (async () => {
   other = await listen((_req, res) => { res.setHeader('Content-Type', 'text/html'); res.end('<!doctype html><title>Elsewhere</title>'); }, '127.0.0.1');
   const elsewhere = `http://127.0.0.1:${other.address().port}`;
   server = await listen((req, res) => {
-    if (req.url === '/api/status') {
+    const url = new URL(req.url, 'http://webapp.fixture');
+    if (url.pathname === '/api/status') {
       res.writeHead(statusUp ? 200 : 502, { 'Content-Type': 'application/json' });
-      return res.end(statusUp ? '{"version":"0.23.0"}' : '{}');
+      return res.end(statusUp ? '{"version":"0.23.0","gateway_shared_with":["default","gb-embed-fixture"]}' : '{}');
     }
-    if (req.url === '/away') { res.writeHead(302, { Location: `${elsewhere}/redirected` }); return res.end(); }
-    if (req.url === '/signin') { res.writeHead(302, { Location: '/', 'Set-Cookie': 'webapp-login=yes; Max-Age=3600; HttpOnly' }); return res.end(); }
-    if (req.url === '/' && !/webapp-login/.test(req.headers.cookie || '')) { res.writeHead(302, { Location: '/login' }); return res.end(); }
+    if (url.pathname === '/away') { res.writeHead(302, { Location: `${elsewhere}/redirected` }); return res.end(); }
+    if (url.pathname === '/signin') {
+      const referer = req.headers.referer ? new URL(req.headers.referer) : null;
+      res.writeHead(302, { Location: referer?.searchParams.get('next') || '/', 'Set-Cookie': 'webapp-login=yes; Max-Age=3600; HttpOnly' }); return res.end();
+    }
+    if (url.pathname === '/' && !/webapp-login/.test(req.headers.cookie || '')) {
+      res.writeHead(302, { Location: `/login?next=${encodeURIComponent(url.pathname + url.search)}` }); return res.end();
+    }
     res.setHeader('Content-Type', 'text/html');
     // The header the real Webapp sends: it rules out an iframe, not a top-level view.
     res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
-    res.end(`<!doctype html><title>${req.url === '/login' ? 'Sign in' : 'Webapp fixture'}</title><main>Webapp</main>`);
+    res.end(`<!doctype html><title>${url.pathname === '/login' ? 'Sign in' : 'Webapp fixture'}</title><main>Webapp</main>`);
   }, 'localhost');
   const address = `http://localhost:${server.address().port}/`, origin = address.slice(0, -1);
   // A loopback Hermes without sign-in, as reached through an SSH tunnel.
   const launches = [];
   const privateServer = await listen((req, res) => {
-    if (req.url === '/api/status') { res.setHeader('Content-Type', 'application/json'); return res.end('{"version":"0.23.0","auth_required":false}'); }
-    if (req.url === '/webapp/launch') { res.setHeader('Content-Type', 'text/html'); return res.end('<script>fetch("/ticket?" + location.hash.slice(8)).then(() => { sessionStorage.signedIn = "yes"; location.replace("/"); })</script>'); }
+    if (req.url === '/api/status') { res.setHeader('Content-Type', 'application/json'); return res.end('{"version":"0.23.0","auth_required":false,"gateway_shared_with":["default","gb-embed-fixture"]}'); }
+    if (req.url === '/webapp/launch') { res.setHeader('Content-Type', 'text/html'); return res.end('<script>const params = new URLSearchParams(location.hash.slice(1)); fetch("/ticket?" + params.get("ticket")).then(() => { sessionStorage.signedIn = "yes"; const target = new URL("/", location.origin); target.search = params.get("query") || ""; location.replace(target.href); })</script>'); }
     if (req.url.startsWith('/ticket?')) { launches.push(req.url.slice(8)); return res.end(); }
     res.setHeader('Content-Type', 'text/html'); res.end('<!doctype html><title>Private webapp</title>');
   }, '127.0.0.1');
@@ -55,8 +67,12 @@ const listen = (handler, host) => new Promise(resolve => { const s = http.create
   // Hermes' basic password sign-in: POST /auth/password-login sets the session cookie.
   const logins = [];
   const signinServer = await listen((req, res) => {
-    if (req.url === '/api/status') { res.setHeader('Content-Type', 'application/json'); return res.end('{"version":"0.23.1","auth_required":true}'); }
-    if (req.url === '/auth/password-login' && req.method === 'POST') {
+    const url = new URL(req.url, 'http://signin.fixture');
+    if (url.pathname === '/api/status') {
+      const signedIn = /hermes-session/.test(req.headers.cookie || ''), profiles = signedIn ? ',"profiles":["default","gb-embed-fixture","gb-embed-echo"],"gateway_shared_with":["default","gb-embed-fixture","gb-embed-echo"]' : '';
+      res.setHeader('Content-Type', 'application/json'); return res.end(`{"version":"0.23.1","auth_required":true${profiles}}`);
+    }
+    if (url.pathname === '/auth/password-login' && req.method === 'POST') {
       let body = '';
       req.on('data', chunk => { body += chunk; });
       return req.on('end', () => {
@@ -67,16 +83,15 @@ const listen = (handler, host) => new Promise(resolve => { const s = http.create
         res.end('{"ok":true,"next":"/"}');
       });
     }
-    if (req.url === '/' && !/hermes-session/.test(req.headers.cookie || '')) { res.writeHead(302, { Location: '/login' }); return res.end(); }
+    if (url.pathname === '/' && !/hermes-session/.test(req.headers.cookie || '')) {
+      res.writeHead(302, { Location: `/login?next=${encodeURIComponent(url.pathname + url.search)}` }); return res.end();
+    }
     res.setHeader('Content-Type', 'text/html');
-    res.end(`<!doctype html><title>${req.url === '/login' ? 'Sign in' : 'Signed-in webapp'}</title>`);
+    res.end(`<!doctype html><title>${url.pathname === '/login' ? 'Sign in' : 'Signed-in webapp'}</title>`);
   }, '127.0.0.1');
   const signinAddress = `http://127.0.0.1:${signinServer.address().port}/`;
-  const prefsFile = path.join(profile, 'preferences.json');
-  fs.writeFileSync(prefsFile, JSON.stringify({ onboarded: true, preview: false,
-    bots: [{ id: '4242', isBot: true, name: 'Embed fixture' }], selectedBotId: '4242' }));
-  require('../src/main.cjs');
-
+  const chatUrl = (base) => `${base}?win=secondary&profile=gb-embed-fixture`;
+  const chatPath = '/?win=secondary&profile=gb-embed-fixture';
   const win = await until(() => BrowserWindow.getAllWindows()[0], 'workspace window');
   const shell = win.webContents;
   await until(() => !shell.isLoading() && shell.getURL().endsWith('index.html'), 'workspace page');
@@ -109,7 +124,9 @@ const listen = (handler, host) => new Promise(resolve => { const s = http.create
   await assert.rejects(settings({ hermesWebappUrl: 'https://example.com/' }), /ts\.net/);
   assert.equal(saved().hermesWebappUrl, address);
 
-  // Choosing Hermes Desktop persists and explains what is missing, inline.
+  // Choosing Hermes Desktop persists and explains what is missing, inline. The bot is linked first:
+  // without a link the no-fallback rule keeps it on Telegram.
+  await settings({ botHermes: { 4242: { profile: 'gb-embed-fixture' } } });
   await settings({ hermesWebappUrl: '', chatSurface: 'hermes-desktop' });
   assert.equal(saved().chatSurface, 'hermes-desktop');
   await showing('webapp-slot');
@@ -123,10 +140,10 @@ const listen = (handler, host) => new Promise(resolve => { const s = http.create
   await run(`[...document.querySelectorAll('#webapp-help button')].find(button => button.textContent === 'Try again').click()`);
   const view = await until(() => webappViews()[0], 'webapp view');
   await statusIs('sign-in');
-  await until(() => view.getURL() === `${origin}/login`, 'sign-in page');
+  await until(() => { try { const login = new URL(view.getURL()); return login.pathname === '/login' && login.searchParams.get('next') === chatPath; } catch { return false; } }, 'sign-in page');
   await view.executeJavaScript(`location.href = '/signin'; void 0`);
   await statusIs('ready');
-  await until(() => view.getURL() === `${origin}/` && !view.isLoading(), 'webapp page');
+  await until(() => view.getURL() === chatUrl(address) && !view.isLoading(), 'webapp page');
   assert.equal(await view.executeJavaScript('document.title'), 'Webapp fixture', 'frame-ancestors does not block a top-level view');
   const slotWidth = await run(`document.getElementById('webapp-slot').getBoundingClientRect().width`);
   await until(async () => Math.abs(await view.executeJavaScript('innerWidth') - (slotWidth - 2)) <= 1, 'view fits the chat pane');
@@ -214,7 +231,7 @@ const listen = (handler, host) => new Promise(resolve => { const s = http.create
   await run(`(() => { document.getElementById('webapp-link').value = 'http://127.0.0.1:9120/webapp/launch#ticket=${ticket}'; [...document.querySelectorAll('#webapp-help button')].find(button => button.textContent === 'Open').click(); })()`);
   await statusIs('ready');
   const linked = await until(() => webappViews()[0], 'linked view');
-  await until(() => linked.getURL() === `${privateAddress}/` && !linked.isLoading(), 'linked webapp');
+  await until(() => linked.getURL() === `${privateAddress}/?win=secondary&profile=gb-embed-fixture` && !linked.isLoading(), 'linked webapp');
   assert.deepEqual(launches, [ticket], 'the host printed port is rebased onto the saved address');
   assert.equal(await linked.executeJavaScript('sessionStorage.signedIn'), 'yes');
   assert.equal(JSON.stringify(saved()).includes(ticket), false, 'the link is never saved');
@@ -239,10 +256,13 @@ const listen = (handler, host) => new Promise(resolve => { const s = http.create
   await until(() => run(`!document.querySelector('[data-settings-section="chat-surface"] [aria-busy]')`) && run(`document.getElementById('settings-webapp-status').textContent.includes('refused')`), 'refusal shown');
   await new Promise(resolve => setTimeout(resolve, 300));
   assert.equal(await run(`[...document.querySelectorAll('[data-settings-section="chat-surface"] p')].filter(p => p.textContent.includes('refused')).length`), 1, 'a refusal is said once');
+  await run(`workspace.command('open-bot', { id: '4243' })`);
   await run(`(() => { for (const [id, value] of [['settings-webapp-user', 'sam'], ['settings-webapp-password', 'right-horse-battery']]) { const input = document.getElementById(id); input.value = value; input.dispatchEvent(new Event('input')); }
     [...document.querySelectorAll('button')].find(button => button.textContent === 'Save sign-in').click(); })()`);
+  await until(() => saved().botHermes?.[4243]?.profile === 'gb-embed-echo', 'sign-in reveals profiles for auto-linking');
+  await run(`workspace.command('open-bot', { id: '4242' })`);
   await statusIs('ready');
-  await until(() => signedIn.getURL() === signinAddress && !signedIn.isLoading(), 'signed-in webapp');
+  await until(() => signedIn.getURL() === chatUrl(signinAddress) && !signedIn.isLoading(), 'signed-in webapp');
   assert.equal(await signedIn.executeJavaScript('document.title'), 'Signed-in webapp');
   await until(() => run(`document.getElementById('settings-webapp-status').textContent.includes('signed in as sam') && document.getElementById('settings-webapp-password').value === ''`), 'Settings shows the saved sign-in');
   assert.equal((await webappPartition.cookies.get({ name: 'hermes-session' })).length, 1, 'the session cookie lands in the webapp partition');
@@ -257,12 +277,12 @@ const listen = (handler, host) => new Promise(resolve => { const s = http.create
   await signedIn.executeJavaScript(`location.href = '/'; void 0`);
   await until(() => logins.length === 4, 'automatic sign-in');
   await statusIs('ready');
-  await until(() => signedIn.getURL() === signinAddress && !signedIn.isLoading(), 'back in after the lapse');
+  await until(() => signedIn.getURL() === chatUrl(signinAddress) && !signedIn.isLoading(), 'back in after the lapse');
 
   // Sign out clears the cookie and the saved password, and does not sign straight back in.
   await run(`[...document.querySelectorAll('button')].find(button => button.textContent === 'Sign out of Hermes Desktop').click()`);
   await statusIs('sign-in');
-  await until(() => signedIn.getURL() === `${signinAddress}login`, 'back at the sign-in form');
+  await until(() => { try { const login = new URL(signedIn.getURL()); return login.pathname === '/login' && login.searchParams.get('next') === chatPath; } catch { return false; } }, 'back at the sign-in form');
   assert.equal((await webappPartition.cookies.get({ name: 'hermes-session' })).length, 0);
   assert.equal(saved().webappSignIn, undefined);
   await new Promise(resolve => setTimeout(resolve, 500));
