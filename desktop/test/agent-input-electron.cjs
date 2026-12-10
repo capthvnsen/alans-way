@@ -117,9 +117,14 @@ app.whenReady().then(async () => {
   await perform({ action: 'press', key: 'Enter' });
   await eventuallyEquals(() => value(view.webContents, 'result.textContent'), 'Confirmed: Enter submits');
   await assert.rejects(perform({ action: 'click', selector: '#buy' }), /commit_required: "Buy now"/);
-  await assert.rejects(agent.guard(tab, { action: 'eval', code: 'go()' }), /commit_required: a page script here could set off "Buy now"/);
+  await assert.rejects(agent.guard(tab, { action: 'eval', code: 'go()' }), /commit_required: a page script on http:\/\/127\.0\.0\.1:\d+ can click/);
+  await assert.rejects(agent.guard(tab, { action: 'eval', code: 'document.getElementById("buy").click()' }), /commit_required: a page script on http:\/\/127\.0\.0\.1:\d+ can click/);
+  await agent.guard(tab, { action: 'eval', code: 'document.getElementById("buy").title' });
+  await assert.rejects(agent.guard(tab, { action: 'cdp', method: 'Runtime.evaluate', params: { expression: 'document.getElementById("buy").click()' } }), /commit_required: a page script on http:\/\/127\.0\.0\.1:\d+ can act/);
+  await agent.guard(tab, { action: 'cdp', method: 'Runtime.evaluate', params: { expression: 'document.getElementById("buy").title' } });
+  await assert.rejects(agent.guard(tab, { action: 'cdp', method: 'Input.dispatchMouseEvent', params: { type: 'mousePressed', x: 10, y: 10, button: 'left', clickCount: 1 } }), /commit_required: the DevTools call Input\.dispatchMouseEvent/);
   assert.equal(await value(view.webContents, 'result.textContent'), 'Confirmed: Enter submits', 'a refused click sends nothing');
-  console.log('PASS: an icon-only commit button and a page script are refused at dispatch in Electron.');
+  console.log('PASS: an icon-only commit button, page scripts and raw DevTools input are refused at dispatch in Electron.');
   await value(view.webContents, `
     const income = document.createElement('button');
     income.id = 'income'; income.type = 'button'; income.setAttribute('aria-expanded', 'false');

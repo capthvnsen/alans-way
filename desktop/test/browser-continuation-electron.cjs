@@ -11,6 +11,7 @@ const { app, BrowserWindow, webContents } = require('electron');
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
 const { prepareFixture, quitFixture } = require('./electron-fixture.cjs');
+const { harnessApproval, bindApproval } = require('./approval-fixture.cjs');
 const profile = process.env.HERMES_TEST_PROFILE || fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-continuation-'));
 prepareFixture(profile);
 process.env.HERMES_WORKSPACE_ALLOW_LOOPBACK = '1';
@@ -116,12 +117,16 @@ app.whenReady().then(async () => {
       && requests[0].upstreamBody.results[0].ok === true && requests[0].upstreamBody.results[1].ok === false, requests[0].upstreamBody);
   }
   // The actual host's precise refusals must remain visible, with no input.
-  for (const [label, args, pattern] of [
+  for (let [label, args, pattern] of [
     ['real-stale-epoch', { epoch: original.epoch + 50, action: 'type', selector: '#draft', text: 'MUST NOT RUN' }, /stale_control_epoch/],
     ['real-missing-control', { epoch: original.epoch, action: 'click', selector: '#missing' }, /missing|match|found|target/i],
     ['malicious-page-error', { epoch: original.epoch, action: 'eval', code: 'throw new Error("Tab not found.")' }, /Tab not found/],
   ]) {
     const start = results.wire.length, before = await observe();
+    if (label === 'malicious-page-error') {
+      const snap = data(await call(label + '-approval-snapshot', 'cua_alans_way_snapshot', { tabId: original.id }));
+      args = bindApproval({ ...args, approval: harnessApproval(original, original.epoch) }, snap);
+    }
     const receipt = await call(label, 'cua_alans_way_action', { tabId: original.id, ...args });
     check(label + ': precise error, one request, zero input', receipt.isError === true && pattern.test(receipt.content[0].text)
       && /action may have executed/i.test(receipt.content[0].text) && results.wire.slice(start).filter(w => w.url.endsWith('/actions')).length === 1

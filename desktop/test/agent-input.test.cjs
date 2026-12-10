@@ -627,33 +627,36 @@ test('an approval counts once, within 120s, on its own tab and epoch, and a bad 
   assert.equal(JSON.parse(JSON.stringify(body))[APPROVED], undefined);
 });
 
-test('page scripts, acting DevTools calls, reloads and action addresses are refused while the page shows a commit control', async () => {
-  const live = fixture({ page: PAGE_WITH_ORDER });
-  const refuse = (body, pattern) => assert.rejects(live.agent.guard(live.tab, body), pattern, JSON.stringify(body));
-  await refuse({ action: 'eval', code: 'go()' }, /commit_required: a page script here could set off "Place order"/);
-  for (const method of ['Runtime.evaluate', 'Runtime.callFunctionOn', 'Input.dispatchMouseEvent', 'DOM.setAttributeValue'])
-    await refuse({ action: 'cdp', method }, new RegExp(`the DevTools call ${method.replace('.', '\\.')} here`));
-  await refuse({ action: 'reload' }, /reloading here could resubmit/);
-  await refuse({ action: 'cdp', method: 'Page.reload' }, /reloading here could resubmit/);
-  await refuse({ action: 'navigate', url: 'https://shop.example/checkout/complete' }, /looks like an address that confirms/);
-  await refuse({ action: 'cdp', method: 'Page.navigate', params: { url: 'shop.example/orders/7/delete' } }, /looks like an address/);
-  for (const body of [{ action: 'cdp', method: 'DOM.getDocument' }, { action: 'cdp', method: 'Accessibility.getFullAXTree' }, { action: 'cdp', method: 'Emulation.setDeviceMetricsOverride' },
-    { action: 'navigate', url: 'https://other.example/checkout/complete' }, { action: 'navigate', url: 'https://shop.example/maps/place/x' }, { action: 'read' }, { action: 'wait', text: 'x' },
-    { action: 'cdp', method: 'Page.addScriptToEvaluateOnNewDocument' }])
-    await live.agent.guard(live.tab, body);
+test('page scripts and acting DevTools calls need approval on any page; high-level navigation keeps its contextual check', async () => {
   const quiet = fixture();
-  await quiet.agent.guard(quiet.tab, { action: 'eval', code: 'go()' });
-  await quiet.agent.guard(quiet.tab, { action: 'reload' });
-  for (const code of ['document.title', 'document.querySelectorAll("a").length', 'location.href', 'document.body.innerText', 'document.querySelector("h1").getBoundingClientRect().top']) {
-    await live.agent.guard(live.tab, { action: 'eval', code });
-    const silent = fixture({ page: 'no answer' });
-    await silent.agent.guard(silent.tab, { action: 'eval', code });
-  }
-  await refuse({ action: 'eval', code: 'document.querySelector("#place").click()' }, /commit_required: a page script here could set off "Place order"/);
-  await refuse({ action: 'eval', code: 'document.title = "x"' }, /commit_required: a page script here could set off "Place order"/);
+  const refuseQuiet = (body, pattern) => assert.rejects(quiet.agent.guard(quiet.tab, body), pattern, JSON.stringify(body));
+  await refuseQuiet({ action: 'eval', code: 'go()' }, /commit_required: a page script on this page can click, submit, navigate, send requests or change the page/);
+  await refuseQuiet({ action: 'eval', code: 'document.querySelector("#place").click()' }, /commit_required: a page script on this page can click/);
+  await refuseQuiet({ action: 'eval', code: 'document.title = "x"' }, /commit_required: a page script on this page can click/);
+  await refuseQuiet({ action: 'cdp', method: 'Runtime.evaluate', params: { expression: 'document.querySelector("button").click()' } }, /commit_required: a page script on this page can act/);
+  await refuseQuiet({ action: 'cdp', method: 'Runtime.callFunctionOn', params: { functionDeclaration: 'function () { this.click(); }' } }, /commit_required: a page script on this page can act/);
+  for (const method of ['Input.dispatchMouseEvent', 'Input.dispatchKeyEvent', 'DOM.setAttributeValue', 'Page.reload', 'Page.navigate', 'Emulation.setDeviceMetricsOverride'])
+    await refuseQuiet({ action: 'cdp', method, params: method === 'Page.navigate' ? { url: 'https://shop.example/' } : {} }, new RegExp(`commit_required: the DevTools call ${method.replace('.', '\\.')} on this page can act`));
+  await quiet.agent.guard(quiet.tab, { action: 'cdp', method: 'Page.addScriptToEvaluateOnNewDocument', params: {} });
   const silent = fixture({ page: 'no answer' });
-  await assert.rejects(silent.agent.guard(silent.tab, { action: 'eval', code: 'go()' }), /did not answer the commit check/, 'a page that does not answer fails closed for scripts');
-  await silent.agent.guard(silent.tab, { action: 'navigate', url: 'https://shop.example/pay' });
+  await assert.rejects(silent.agent.guard(silent.tab, { action: 'eval', code: 'go()' }), /a page script on this page can click/, 'a script never waits on a page probe: approval is required on every page');
+  for (const code of ['document.title', 'document.querySelectorAll("a").length', 'location.href', 'document.body.innerText', 'document.querySelector("h1").getBoundingClientRect().top'])
+    await silent.agent.guard(silent.tab, { action: 'eval', code });
+  for (const body of [
+    { action: 'cdp', method: 'DOM.getDocument' },
+    { action: 'cdp', method: 'Accessibility.getFullAXTree' },
+    { action: 'cdp', method: 'Runtime.evaluate', params: { expression: 'document.title' } },
+    { action: 'cdp', method: 'Runtime.callFunctionOn', params: { functionDeclaration: 'function () { return document.title; }' } },
+    { action: 'cdp', method: 'Page.captureScreenshot' },
+    { action: 'read' }, { action: 'wait', text: 'x' },
+  ]) await silent.agent.guard(silent.tab, body);
+
+  const live = fixture({ page: PAGE_WITH_ORDER });
+  await assert.rejects(live.agent.guard(live.tab, { action: 'reload' }), /reloading here could resubmit/);
+  await assert.rejects(live.agent.guard(live.tab, { action: 'navigate', url: 'https://shop.example/checkout/complete' }), /looks like an address that confirms/);
+  for (const body of [{ action: 'navigate', url: 'https://other.example/checkout/complete' }, { action: 'navigate', url: 'https://shop.example/maps/place/x' }])
+    await live.agent.guard(live.tab, body);
+  await quiet.agent.guard(quiet.tab, { action: 'reload' });
 });
 
 test('a key is judged by the element that holds focus, not by a target that could not take it', async () => {
@@ -671,18 +674,24 @@ test('a key aimed at a CAPTCHA answers challenge_present before the commit check
 
 test('a page script that sets up later work or submits on its own needs approval on any page', async () => {
   const quiet = fixture();
-  for (const code of ['setInterval(() => document.querySelector("#place")?.click(), 500)', 'setTimeout(go, 9)', 'new MutationObserver(go).observe(document, { subtree: true })', 'fetch("/orders", { method: "POST" })',
+  for (const code of ['setInterval(() => document.querySelector("#place")?.click(), 500)', 'setTimeout(go, 9)', 'setTimeout("go()", 9)', 'new MutationObserver(go).observe(document, { subtree: true })', 'fetch("/orders", { method: "POST" })',
     'new XMLHttpRequest()', 'document.forms[0].requestSubmit()', 'document.forms[0].submit()', 'document.body.addEventListener("click", go)', 'button.onclick = go', 'a.href = "JavaScript:go()"', 'new Function("go()")()', 'navigator.sendBeacon("/x")'])
-    await assert.rejects(quiet.agent.guard(quiet.tab, { action: 'eval', code }), /commit_required: a page script that uses .* can act after this check/, code);
-  for (const [method, params] of [['Runtime.evaluate', { expression: 'setTimeout(go, 9)' }], ['Runtime.callFunctionOn', { functionDeclaration: 'function () { this.requestSubmit(); }' }], ['DOM.setAttributeValue', { nodeId: 3, name: 'onclick', value: 'go()' }], ['DOM.setOuterHTML', { nodeId: 3, outerHTML: '<img src=x onerror=go()>' }]])
-    await assert.rejects(quiet.agent.guard(quiet.tab, { action: 'cdp', method, params }), /commit_required: the DevTools call .* that uses/, method);
-  for (const code of ['document.title', '[...document.querySelectorAll("li")].map(li => li.textContent)', '(() => { function f(x) { return x; } return typeof f === "function"; })()', 'document.querySelector("button[type=submit]").textContent', 'typeof f.onsubmit'])
+    await assert.rejects(quiet.agent.guard(quiet.tab, { action: 'eval', code }), /commit_required: a page script on this page that uses .* can act after this check/, code);
+  for (const [method, params] of [['Runtime.evaluate', { expression: 'setTimeout(go, 9)' }], ['Runtime.callFunctionOn', { functionDeclaration: 'function () { setTimeout(go, 9); }' }]])
+    await assert.rejects(quiet.agent.guard(quiet.tab, { action: 'cdp', method, params }), /commit_required: a page script on this page that uses/, method);
+  for (const [method, params] of [['DOM.setAttributeValue', { nodeId: 3, name: 'onclick', value: 'go()' }], ['DOM.setOuterHTML', { nodeId: 3, outerHTML: '<img src=x onerror=go()>' }]])
+    await assert.rejects(quiet.agent.guard(quiet.tab, { action: 'cdp', method, params }), new RegExp(`commit_required: the DevTools call ${method.replace('.', '\\.')} on this page can act`), method);
+  for (const code of ['document.title', '[...document.querySelectorAll("li")].map(li => li.textContent)', 'document.querySelector("button[type=submit]").textContent'])
     await quiet.agent.guard(quiet.tab, { action: 'eval', code });
-  const body = { action: 'eval', code: 'setTimeout(go, 9)' };
-  body.approval = approvalFor(quiet, { binding: proofFor(body) });
-  body.approval.binding.steps[0].targets = [];
-  quiet.agent.approve(quiet.tab, body);
-  await quiet.agent.guard(quiet.tab, body);
+
+  const approveScript = (body) => {
+    body.approval = approvalFor(quiet, { binding: proofFor(body) });
+    body.approval.binding.steps[0].targets = [];
+    quiet.agent.approve(quiet.tab, body);
+    return body;
+  };
+  await quiet.agent.guard(quiet.tab, approveScript({ action: 'eval', code: 'setTimeout(go, 9)' }));
+  await quiet.agent.guard(quiet.tab, approveScript({ action: 'cdp', method: 'Input.dispatchMouseEvent', params: { type: 'mousePressed', x: 20, y: 30, button: 'left', clickCount: 1 } }));
 });
 
 // The receipt alans-way-agents #89 (1515ce6, settleApproval) attaches to the

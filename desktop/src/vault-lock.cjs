@@ -16,7 +16,11 @@
 //
 // The lock is only sound on a context the agent never scripted: its own eval or DevTools writes could have planted a hook
 // the lock cannot see. noteScript/beginScript record that, and vault-fill refuses to fill unless the context is clean.
-const { READ_ONLY_CDP } = require('./commit-patterns.cjs');
+// Tainting tracks the ability to run or plant script, not whether a command
+// can change what the user sees. Navigation and reload replace the document
+// whose taint matters, and emulation cannot plant a hook, so the vault keeps
+// its broader script-free list separate from the commit gate's read-only one.
+const SCRIPT_FREE_CDP = /^(?:\w+\.(?:get|describe|query|search|capture|enable|disable)\w*|Emulation\.\w+|Page\.(?:navigate|reload|stopLoading))$/;
 
 // 'prompt': a fill is waiting for the user. 'filled': it ran (or may have). Absent: no lock.
 const holds = (tab) => !!tab.vaultLock;
@@ -31,10 +35,10 @@ const release = (tab) => { if (tab.vaultLock === 'prompt') delete tab.vaultLock;
 // A script still in flight (a timed-out eval keeps queued in the page) runs in whatever document comes next.
 const reset = (tab) => { delete tab.vaultLock; tab.agentScripted = (tab.scriptsInFlight || 0) > 0; };
 
-// What taints a document: eval, and any DevTools call that is not a plain read. Runtime exposes heap objects and can
-// run code, so only its enable and disable count as plain.
+// What taints a document: eval, and any DevTools call that can run or plant script. Runtime exposes heap objects
+// and can run code, so only its enable and disable count as script-free.
 const isScript = (body) => body.action === 'eval'
-  || (body.action === 'cdp' && (!READ_ONLY_CDP.test(String(body.method || '')) || (/^Runtime\./.test(body.method) && !/^Runtime\.(?:enable|disable)$/.test(body.method))));
+  || (body.action === 'cdp' && (!SCRIPT_FREE_CDP.test(String(body.method || '')) || (/^Runtime\./.test(body.method) && !/^Runtime\.(?:enable|disable)$/.test(body.method))));
 // Every origin on which any bot's agent has run script, for the life of the app process. A script can leave state the
 // controller check cannot see (a service worker, storage, a handler the site stores), so a fill on such an origin is
 // refused until restart.

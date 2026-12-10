@@ -700,7 +700,7 @@ async function serve() {
       // script and DOM writes could all reach the widget.
       if (!cdpChallengeSafe(method, params)) await refuseChallenge(wc);
       // A challenge answers first: input or script aimed at a CAPTCHA goes to the person, not to approval.
-      await input.guard(tab, { ...body, params });
+      await input.guard(tab, body);
       let value = await Promise.race([
         wc.command(method, params),
         new Promise((_, reject) => setTimeout(() => reject(fail('cdp timed out after 20s.', 408)), 20000)),

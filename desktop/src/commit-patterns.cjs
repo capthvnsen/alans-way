@@ -9,13 +9,14 @@
 // plugin checkout is found, and pins the name list so an edit here is a
 // deliberate one made in both places.
 const COMMIT_PATTERNS = require('./commit-patterns.json');
+const vm = require('node:vm');
 const SEP = '[\\s_-]+';
 const phrase = (text) => text.split(' ').join(SEP);
 const COMMIT_NAME = new RegExp(`(?<![\\p{L}\\p{N}])(?:${COMMIT_PATTERNS.names.map(phrase).join('|')})(?![\\p{L}\\p{N}])|${COMMIT_PATTERNS.namesAnywhere.join('|')}`, 'iu');
 const NOT_COMMIT = new RegExp(COMMIT_PATTERNS.notCommit.map(phrase).join('|'), 'giu');
 const isCommitName = (name) => COMMIT_NAME.test(String(name).replace(NOT_COMMIT, ' '));
 const selectorWords = (selector) => selector.replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2').replace(/[^\p{L}\p{N}]+/gu, ' ');
-const READ_ONLY_CDP = /^(?:\w+\.(?:get|describe|query|search|capture|enable|disable)\w*|Emulation\.\w+|Page\.(?:navigate|reload|stopLoading))$/;
+const READ_ONLY_CDP = /^(?:Page\.(?:capture\w+|get\w+)|DOM\.(?:get\w+|describeNode|querySelector(?:All)?)|DOMSnapshot\.captureSnapshot|Accessibility\.(?:get\w+|queryAXTree)|CSS\.get\w+|Network\.get\w+|Runtime\.get\w+)$/;
 const ACTION_URL = new RegExp(`(?<![\\p{L}\\p{N}])(?:confirm|place${SEP}order|order${SEP}place|placeorder|(?:checkout|order)${SEP}complete|pay|buy|submit|delete)(?![\\p{L}\\p{N}])`, 'iu');
 // Whether a navigation on a page of `origin` lands on such an address, read
 // the way the app reads it (trimmed, and no scheme means https).
@@ -75,46 +76,126 @@ const looksLikeCommit = (name) => readings(name).some(isCommitName);
 // itself, must be a known read. Anything else (a call to click or fetch, a write, a computed or dynamic member,
 // `new`, `this`, comments, regexes, `${}`) is not provably read-only, and the caller gates it. Not a sandbox: it
 // only decides whether the commit check can be skipped.
-const READ_MEMBERS = new Set(`title innerText textContent innerHTML outerHTML length href pathname origin search hash host hostname protocol readyState body head
+const READ_DATA = new Set(`title innerText textContent innerHTML outerHTML length href pathname origin search hash host hostname protocol readyState body head
 documentElement links forms images children childElementCount parentElement firstElementChild lastElementChild nextElementSibling previousElementSibling tagName id className
-classList dataset getAttribute hasAttribute getAttributeNames querySelector querySelectorAll getElementById getElementsByClassName getElementsByTagName closest matches contains
-getBoundingClientRect top left right bottom width height x y map filter find findIndex some every forEach reduce slice join includes indexOf lastIndexOf flat flatMap trim
+classList dataset shadowRoot value checked top left right bottom width height x y`.split(/\s+/));
+const READ_CALLS = new Set(`getAttribute hasAttribute getAttributeNames querySelector querySelectorAll getElementById getElementsByClassName getElementsByTagName closest matches contains
+getBoundingClientRect map filter find findIndex some every forEach reduce slice join includes indexOf lastIndexOf flat flatMap trim
 toLowerCase toUpperCase startsWith endsWith split substring charAt at isArray from keys values entries stringify parse min max round floor ceil abs toString toFixed
 isNaN isInteger parseInt parseFloat`.split(/\s+/));
-const READ_GLOBALS = new Set(['document', 'location', 'Array', 'Math', 'JSON', 'Number', 'String', 'Boolean', 'undefined', 'NaN', 'Infinity', 'innerWidth', 'innerHeight']);
+const READ_MEMBERS = new Set([...READ_DATA, ...READ_CALLS]);
+const READ_GLOBALS = new Set(['document', 'location', 'Array', 'Math', 'JSON', 'Number', 'String', 'Boolean', 'undefined', 'NaN', 'Infinity', 'innerWidth', 'innerHeight', 'scrollX', 'scrollY']);
 const KEYWORDS = new Set(['typeof', 'const', 'let', 'return', 'if', 'else', 'for', 'of', 'in', 'function']);
 const WORDS = new Set([...KEYWORDS, 'null', 'true', 'false']);
 const SCRIPT_TOKEN = /\s+|(?<str>"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\$]|\\.|\$(?!\{))*`)|(?<num>\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|(?<id>[A-Za-z_$][\w$]*)|(?<op>\.\.\.|\+\+|--|\?\.|=>|===|!==|==|!=|<=|>=|&&|\|\||\?\?|[-+*%!<>=?:,;.(){}[\]])/y;
-function isReadOnlyScript(source) {
+function isReadOnlyScript(source, { functionDeclaration = false } = {}) {
   const tokens = [];
   SCRIPT_TOKEN.lastIndex = 0;
   const text = String(source);
+  try {
+    // Parsing catches what the token pass cannot understand. A CDP
+    // callFunctionOn source is a function expression, so parse it wrapped.
+    new vm.Script(functionDeclaration ? `(\n${text}\n)` : text);
+  } catch {
+    return false;
+  }
+  let newline = false;
   while (SCRIPT_TOKEN.lastIndex < text.length) {
     const m = SCRIPT_TOKEN.exec(text);
     if (!m) return false;
-    if (m.groups.str !== undefined) tokens.push({ t: 'str', v: m.groups.str });
-    else if (m.groups.num !== undefined) tokens.push({ t: 'num', v: m.groups.num });
-    else if (m.groups.id !== undefined) tokens.push({ t: 'id', v: m.groups.id });
-    else if (m.groups.op !== undefined) tokens.push({ t: 'op', v: m.groups.op });
+    if (m.groups.str !== undefined) tokens.push({ t: 'str', v: m.groups.str, newline });
+    else if (m.groups.num !== undefined) tokens.push({ t: 'num', v: m.groups.num, newline });
+    else if (m.groups.id !== undefined) tokens.push({ t: 'id', v: m.groups.id, newline });
+    else if (m.groups.op !== undefined) tokens.push({ t: 'op', v: m.groups.op, newline });
+    else { newline ||= /[\r\n\u2028\u2029]/.test(m[0]); continue; }
+    newline = false;
   }
   if (!tokens.length) return false;
-  const locals = new Set();
   const isId = (tok) => tok?.t === 'id';
-  // Parameters are plain names only: a destructured one (`({ submit: s }) => ...`) would pull out a method by a name
-  // this check never sees after a dot, and forEach(s, form) would then call it.
-  const param = (tok) => tok.v === ',' || (isId(tok) && !WORDS.has(tok.v) && Boolean(locals.add(tok.v)));
-  // Names the script declares itself: const/let names and the parameters of function expressions and arrows.
+  // Match brackets once, remembering the opens around every token. Scope uses the source structure;
+  // a name collected for the whole script would let `(fetch) => fetch` make a later global fetch look local.
+  const close = { ')': '(', ']': '[', '}': '{' };
+  const match = new Map(), contexts = [], opens = [];
+  for (let i = 0; i < tokens.length; i++) {
+    contexts[i] = opens.slice();
+    const { t, v } = tokens[i];
+    if (t !== 'op') continue;
+    if (v === '(' || v === '[' || v === '{') opens.push({ v, i });
+    else if (v in close) {
+      const open = opens.pop();
+      if (!open || open.v !== close[v]) return false;
+      match.set(open.i, i); match.set(i, open.i);
+    }
+  }
+  if (opens.length) return false;
+  // Lexical bindings, with the token range in which each one is really visible. Parameters are plain names
+  // only: a destructured one (`({ submit: s }) => ...`) would pull out a method by a name this check never
+  // sees after a dot, and forEach(s, form) would then call it. Loop-head declarations are not collected:
+  // their exact statement scope is not worth guessing, so a loop that uses its own binding is gated.
+  const bindings = [], parameterTokens = new Set();
+  const parameterNames = (open, end) => {
+    if (open + 1 === end) return [];
+    const names = [];
+    let wantName = true;
+    for (let j = open + 1; j < end; j++) {
+      if (wantName) {
+        if (!isId(tokens[j]) || WORDS.has(tokens[j].v)) return null;
+        names.push(tokens[j].v); parameterTokens.add(j); wantName = false;
+      } else if (tokens[j].v === ',') wantName = true;
+      else return null;
+    }
+    return wantName ? null : names;
+  };
+  const bind = (names, start, end) => { for (const name of names) bindings.push({ name, start, end }); };
+  const expressionEnd = (start) => {
+    const base = contexts[start].length;
+    for (let j = start; j < tokens.length; j++) {
+      const depth = contexts[j].length;
+      if (depth < base) return j;
+      // A line end can end an unbraced arrow body by ASI even without a semicolon.
+      if (depth === base && ((j > start && tokens[j].newline) || [',', ';', ':', ')', ']', '}'].includes(tokens[j].v))) return j;
+    }
+    return tokens.length;
+  };
   for (let i = 0; i < tokens.length; i++) {
     const { t, v } = tokens[i];
-    if (t === 'id' && (v === 'const' || v === 'let') && isId(tokens[i + 1])) locals.add(tokens[i + 1].v);
-    if (t === 'op' && v === '=>') {
-      if (isId(tokens[i - 1])) locals.add(tokens[i - 1].v);
-      else if (tokens[i - 1]?.v === ')') for (let j = i - 2; j >= 0 && tokens[j].v !== '('; j--) if (!param(tokens[j])) return false;
+    if (t === 'id' && (v === 'const' || v === 'let') && isId(tokens[i + 1])) {
+      const inFor = contexts[i].some((open) => open.v === '(' && tokens[open.i - 1]?.v === 'for');
+      if (!inFor) {
+        const block = [...contexts[i]].reverse().find((open) => open.v === '{');
+        bindings.push({ name: tokens[i + 1].v, start: i + 2, end: block ? match.get(block.i) : tokens.length });
+      }
     }
-    if (t === 'id' && v === 'function' && tokens[i + 1]?.v === '(') for (let j = i + 2; j < tokens.length && tokens[j].v !== ')'; j++) if (!param(tokens[j])) return false;
+    if (t === 'op' && v === '=>') {
+      let names;
+      if (isId(tokens[i - 1])) {
+        if (WORDS.has(tokens[i - 1].v)) return false;
+        names = [tokens[i - 1].v]; parameterTokens.add(i - 1);
+      } else if (tokens[i - 1]?.v === ')') {
+        const open = match.get(i - 1);
+        names = parameterNames(open, i - 1);
+        if (!names) return false;
+      } else return false;
+      const start = i + 1;
+      if (!tokens[start]) return false;
+      let end;
+      if (tokens[start].v === '{') end = match.get(start);
+      else end = expressionEnd(start);
+      if (!Number.isInteger(end) || end <= start) return false;
+      // A nested arrow makes the exact end of an unbraced body ambiguous to this token scan; gate it instead.
+      if (tokens[start].v !== '{' && tokens.slice(start, end).some((tok) => tok.v === '=>')) return false;
+      bind(names, start, end);
+    }
+    if (t === 'id' && v === 'function' && tokens[i + 1]?.v === '(') {
+      const closeParams = match.get(i + 1), body = closeParams + 1;
+      if (tokens[body]?.v !== '{') return false;
+      const names = parameterNames(i + 1, closeParams);
+      if (!names) return false;
+      bind(names, body + 1, match.get(body));
+    }
   }
+  const localAt = (name, at) => bindings.some((binding) => binding.name === name && binding.start <= at && at < binding.end);
   const depth = { '(': 0, '[': 0, '{': 0 };
-  const close = { ')': '(', ']': '[', '}': '{' };
   for (let i = 0; i < tokens.length; i++) {
     const { t, v } = tokens[i];
     const prev = tokens[i - 1];
@@ -123,19 +204,31 @@ function isReadOnlyScript(source) {
     if (t === 'str') { if (v[0] === '`' && afterValue) return false; continue; }
     if (t === 'num') continue;
     if (t === 'id') {
-      if (prev?.v === '.' || prev?.v === '?.') { if (!READ_MEMBERS.has(v)) return false; continue; }
+      if (prev?.v === '.' || prev?.v === '?.') {
+        if (!READ_MEMBERS.has(v)) return false;
+        // Data are data. A page can replace a property such as innerText with a function, so calling one is a script action.
+        if ((next?.v === '(' || (next?.v === '?.' && tokens[i + 2]?.v === '(')) && !READ_CALLS.has(v)) return false;
+        continue;
+      }
       if (WORDS.has(v)) {
         // `function` only as an anonymous expression; `in` and `of` are loop and test words.
         if (v === 'function' && next?.v !== '(') return false;
         continue;
       }
-      if (READ_GLOBALS.has(v) || locals.has(v)) continue;
+      if (parameterTokens.has(i) || ((prev?.v === 'const' || prev?.v === 'let') && tokens[i - 2]?.v !== '.')) continue;
+      if (READ_GLOBALS.has(v)) continue;
+      if (localAt(v, i)) {
+        // Calling a local by name turns any function the script managed to store in it into an action;
+        // locals are for reading values and for callbacks passed to a known read method.
+        if (next?.v === '(') return false;
+        continue;
+      }
       // A key in an object literal: `{ count: rows.length }`.
       if (next?.v === ':' && (prev?.v === '{' || prev?.v === ',')) continue;
       return false;
     }
     if (v === '=') {
-      if (!(isId(prev) && locals.has(prev.v) && tokens[i - 2]?.v !== '.' && tokens[i - 2]?.v !== '?.')) return false;
+      if (!(isId(prev) && localAt(prev.v, i) && tokens[i - 2]?.v !== '.' && tokens[i - 2]?.v !== '?.')) return false;
       continue;
     }
     if (v === '++' || v === '--') return false;
@@ -149,7 +242,6 @@ function isReadOnlyScript(source) {
   }
   return !depth['('] && !depth['['] && !depth['{'];
 }
-
 // Page script that sets up later work (a timer, an observer, an event
 // handler) or sends something itself (a request, a form submit) could commit
 // after this check, once the page shows "Place order"; it needs approval on
@@ -157,4 +249,25 @@ function isReadOnlyScript(source) {
 // built to hide them.
 const DEFERRED = /\b(?:setTimeout|setInterval|requestAnimationFrame|requestIdleCallback|queueMicrotask|MutationObserver|IntersectionObserver|ResizeObserver|PerformanceObserver|addEventListener|requestSubmit|fetch|XMLHttpRequest|sendBeacon|WebSocket|EventSource|Worker|SharedWorker)\b|\b(?:eval|Function|import)\s*\(|\.submit\s*\(|\bon(?:click|dblclick|mouse\w*|pointer\w*|key\w*|touch\w*|load|error|focus\w*|blur|change|input|submit|scroll|animation\w*|transition\w*|message|hashchange|popstate)\s*=(?!=)|"on[a-z]+"/;
 
-module.exports = { isReadOnlyScript, COMMIT_PATTERNS, isCommitName, plainName, normalizeName, readings, looksLikeCommit, isActionUrl, READ_ONLY_CDP, DEFERRED };
+// Runtime.evaluate and Runtime.callFunctionOn are not plain reads or plain
+// writes: their source decides. Every other method outside READ_ONLY_CDP can
+// act on the page (input, navigation, DOM writes, script compilation, storage
+// and network control) and therefore needs the same approval as a commit.
+function cdpScriptSource(method, params) {
+  const key = method === 'Runtime.evaluate' ? 'expression' : method === 'Runtime.callFunctionOn' ? 'functionDeclaration' : '';
+  return key && params && typeof params === 'object' && typeof params[key] === 'string' ? params[key] : '';
+}
+function isReadOnlyCdp(method, params) {
+  method = String(method || '');
+  if (method === 'Runtime.evaluate' || method === 'Runtime.callFunctionOn') {
+    const source = cdpScriptSource(method, params);
+    // callFunctionOn arguments are remote objects chosen outside the source;
+    // one can be a function the source then invokes through an innocent-looking
+    // array method. With no arguments the source alone decides what it reads.
+    if (method === 'Runtime.callFunctionOn' && Array.isArray(params?.arguments) && params.arguments.length) return false;
+    return !!source && isReadOnlyScript(source, { functionDeclaration: method === 'Runtime.callFunctionOn' });
+  }
+  return READ_ONLY_CDP.test(method);
+}
+
+module.exports = { isReadOnlyScript, isReadOnlyCdp, cdpScriptSource, COMMIT_PATTERNS, isCommitName, plainName, normalizeName, readings, looksLikeCommit, isActionUrl, READ_ONLY_CDP, DEFERRED };

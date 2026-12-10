@@ -1,7 +1,7 @@
 // All input stays inside this tab's Chromium target. Never focus a native view,
 // activate a window, use the clipboard for typing, or move the system pointer.
 const { followUpArmExpression, followUpCloseExpression, FOLLOW_UP_KEY, REFS_KEY, PICK, refsSource, CHALLENGE_HIT_SOURCE, challengeExpression, challengeHitExpression } = require('./browser-page.cjs');
-const { looksLikeCommit, isActionUrl, isReadOnlyScript, READ_ONLY_CDP, DEFERRED } = require('./commit-patterns.cjs');
+const { looksLikeCommit, isActionUrl, isReadOnlyScript, isReadOnlyCdp, cdpScriptSource, DEFERRED } = require('./commit-patterns.cjs');
 const { cdpMethodError, TAB_UNRESPONSIVE_MESSAGE } = require('./core.cjs');
 const crypto = require('node:crypto');
 const INPUT_ACTIONS = new Set(['move', 'click', 'double_click', 'right_click', 'drag', 'type', 'press', 'scroll', 'select']);
@@ -659,35 +659,53 @@ function createAgentInput({ command: rawCommand, commandMs = 10000, requireActor
     if (!proof) return;
     if (INPUT_ACTIONS.has(body.action) && !['scroll'].includes(body.action) && !proof.step.targets.length)
       throw invalidApproval('this input has no observed target proof; use a fresh snapshot ref or exact name');
-    if (body.action === 'cdp' && /^Input\./.test(String(body.method)))
-      throw invalidApproval('raw input has no observed target proof; use a fresh snapshot ref or exact name');
     const live = await boundedJs(tab.view.webContents, `(() => { const S = ${refsSource(tab.refSeed)}; return { approvalContext: S.approvalContext(), targets: ${JSON.stringify(proof.step.targets.map(t => t.ref))}.map(ref => S.approvalTarget(S.find(ref))) }; })()`).catch(() => null);
     checkLiveBinding(body, live, -1);
     for (let i = 0; i < proof.step.targets.length; i++) checkLiveBinding(body, { approvalContext: live.approvalContext, approvalTarget: live.targets?.[i] }, i);
   }
-  // Page script and DevTools calls that can act, while the page shows a
-  // commit control; a reload there (it may resubmit); a same-origin address
-  // that reads like an action. Read-only DevTools calls pass.
+  const READ_ACTION_ADVICE = '. To only read the page, use the read action: a list field reads text, href, or an attribute such as class';
+  function scriptSite(tab) {
+    try {
+      const wc = tab.view.webContents;
+      const url = wc.mainFrame?.url || (typeof wc.getURL === 'function' ? wc.getURL() : '') || wc.url || tab.url || '';
+      const origin = new URL(url).origin;
+      return /^https?:$/.test(new URL(url).protocol) && origin !== 'null' ? origin : 'this page';
+    } catch { return 'this page'; }
+  }
+  // Page script and DevTools calls that can act need approval on any page: a
+  // script can click, submit, navigate, send requests or set up later work
+  // whether or not this check can currently see a commit control. Only a
+  // provably read-only script or DevTools method skips it. High-level reload
+  // and navigate keep their narrower checks.
   async function guard(tab, body) {
     if (body[APPROVED]) return INPUT_ACTIONS.has(body.action) ? undefined : guardApproval(tab, body);
     const method = body.action === 'cdp' ? String(body.method || '') : '';
     // A method the host refuses anyway gets that refusal, not this one.
     if (method && cdpMethodError(method)) return;
-    const script = body.action === 'eval' || (!!method && !READ_ONLY_CDP.test(method));
-    const reload = body.action === 'reload' || method === 'Page.reload';
-    const url = body.action === 'navigate' ? body.url : method === 'Page.navigate' && body.params ? body.params.url : undefined;
-    if (!script && !reload && typeof url !== 'string') return;
-    const what = body.action === 'eval' ? 'a page script' : `the DevTools call ${method.slice(0, 60)}`;
-    const source = body.action === 'eval' ? String(body.code || '') : /^(?:Runtime|DOM)\./.test(method) ? JSON.stringify(body.params || {}) : '';
-    // A script that provably only reads has nothing to commit, on any page.
-    if (body.action === 'eval' && isReadOnlyScript(source)) return;
-    const later = source && (DEFERRED.exec(source) || /javascript:/i.exec(source));
-    if (later) throw commitRequired(`${what} that uses ${later[0].slice(0, 40)} can act after this check (a timer, observer or event handler) or submit on its own (a request or form submit). Use the wait or read action instead`);
+    const site = scriptSite(tab);
+    if (body.action === 'eval') {
+      const source = String(body.code || '');
+      if (isReadOnlyScript(source)) return;
+      const later = DEFERRED.exec(source) || /javascript:/i.exec(source);
+      if (later) throw commitRequired(`a page script on ${site} that uses ${later[0].slice(0, 40)} can act after this check (a timer, observer or event handler) or submit on its own (a request or form submit). Use the wait or read action instead`);
+      throw commitRequired(`a page script on ${site} can click, submit, navigate, send requests or change the page${READ_ACTION_ADVICE}`);
+    }
+    if (method) {
+      if (isReadOnlyCdp(method, body.params)) return;
+      const source = cdpScriptSource(method, body.params);
+      const scripted = method === 'Runtime.evaluate' || method === 'Runtime.callFunctionOn';
+      const what = scripted ? `a page script on ${site}` : `the DevTools call ${method.slice(0, 60)} on ${site}`;
+      const later = source && (DEFERRED.exec(source) || /javascript:/i.exec(source));
+      if (later) throw commitRequired(`${what} that uses ${later[0].slice(0, 40)} can act after this check (a timer, observer or event handler) or submit on its own (a request or form submit). Use the wait or read action instead`);
+      throw commitRequired(`${what} can act on the page${scripted ? READ_ACTION_ADVICE : ''}`);
+    }
+    const reload = body.action === 'reload';
+    const url = body.action === 'navigate' ? body.url : undefined;
+    if (!reload && typeof url !== 'string') return;
     const page = await pageNames(tab);
-    if (!page) { if (script) throw commitRequired(`the page did not answer the commit check, so ${what} could set off a commit control`); return; }
+    if (!page) return;
     const live = page.names.find(looksLikeCommit);
     if (!live) return;
-    if (script) throw commitRequired(`${what} here could set off "${live}"${body.action === 'eval' ? '. To only read the page, use the read action: a list field reads text, href, or an attribute such as class' : ''}`);
     if (reload) throw commitRequired(`reloading here could resubmit "${live}"`);
     if (isActionUrl(url, page.origin)) throw commitRequired(`${url.slice(0, 80)} looks like an address that confirms, orders, pays, submits or deletes`);
   }

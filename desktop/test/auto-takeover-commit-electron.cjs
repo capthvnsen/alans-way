@@ -109,6 +109,35 @@ app.whenReady().then(async () => {
     await waitFor(page,p=>p.orders===3);cases++;
     await refuse({...batch,epoch:(await state()).epoch},/approval_invalid/);
     await hold();
+
+    // A script or raw DevTools event faces the same receipt as a committing
+    // click. The unapproved calls are the denial case: nothing reaches the
+    // page. The bound receipt runs exactly once after approval.
+    const script='document.querySelector("#order").click()';
+    await refuse({action:'eval',code:script},/commit_required: a page script/);
+    before=await state();
+    const evalBody=bindApproval({action:'eval',code:script,epoch:before.epoch,approval:receipt()},snapshot);
+    r=await api(`/v1/tabs/${tab.id}/actions`,'POST',evalBody);
+    assert.equal(r.status,200,JSON.stringify(r));await waitFor(page,p=>p.orders===4);cases++;
+    await refuse({...evalBody,epoch:(await state()).epoch},/approval_invalid/);
+    assert.equal((await page()).orders,4);
+    await hold();
+
+    await pageWc.executeJavaScript('window.rawDown=0;order.addEventListener("mousedown",()=>window.rawDown++)');
+    const point=await pageWc.executeJavaScript('(()=>{const r=order.getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()');
+    const mouse={action:'cdp',method:'Input.dispatchMouseEvent',params:{type:'mousePressed',...point,button:'left',buttons:1,clickCount:1}};
+    await refuse(mouse,/commit_required: the DevTools call Input\.dispatchMouseEvent/);
+    assert.equal(await pageWc.executeJavaScript('window.rawDown'),0,'denied raw input never reaches the page');
+    before=await state();
+    const mouseBody=bindApproval({...mouse,epoch:before.epoch,approval:receipt()},snapshot);
+    r=await api(`/v1/tabs/${tab.id}/actions`,'POST',mouseBody);
+    assert.equal(r.status,200,JSON.stringify(r));
+    await waitFor(()=>pageWc.executeJavaScript('window.rawDown'),value=>value===1);cases++;
+    await refuse({...mouseBody,epoch:(await state()).epoch},/approval_invalid/);
+    assert.equal(await pageWc.executeJavaScript('window.rawDown'),1,'the raw input receipt runs once');
+    await hold();
+    console.log('PASS: clicking scripts and raw Input.dispatchMouseEvent are denied without approval and run once with it.');
+
     await invoke('navigate',{id:tab.id,url:base+'/captcha'});
     await waitFor(()=>pageWc.executeJavaScript('location.pathname==="/captcha" && document.readyState==="complete"').catch(()=>false),Boolean);
     before=await state();

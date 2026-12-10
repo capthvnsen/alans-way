@@ -3694,7 +3694,7 @@ async function performStep(tab, body, botId, depth, isAborted) {
     // script and DOM writes could all reach the widget.
     if (!cdpChallengeSafe(method, params)) await refuseChallenge(wc);
     // A challenge answers first: input or script aimed at a CAPTCHA goes to the person, not to approval.
-    await agentInput.guard(tab, { ...body, params });
+    await agentInput.guard(tab, body);
     if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
     dryRun(tab);
     let cdpTimer;

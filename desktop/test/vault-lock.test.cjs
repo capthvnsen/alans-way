@@ -67,11 +67,12 @@ test('a script still in flight keeps the next document tainted: a timed-out eval
 
 test('the anchored read-only allowlist: methods that run code, inject script or write the DOM are not plain reads', async () => {
   const { READ_ONLY_CDP } = require('../src/commit-patterns.cjs');
-  for (const method of ['DOM.getDocument', 'DOM.querySelectorAll', 'DOMSnapshot.captureSnapshot', 'Page.captureScreenshot', 'Page.reload', 'Page.navigate', 'Page.stopLoading', 'Emulation.setDeviceMetricsOverride', 'Network.enable', 'Log.enable', 'CSS.getComputedStyleForNode']) {
+  for (const method of ['DOM.getDocument', 'DOM.querySelectorAll', 'DOMSnapshot.captureSnapshot', 'Page.captureScreenshot', 'CSS.getComputedStyleForNode']) {
     assert.equal(READ_ONLY_CDP.test(method), true, method);
   }
   for (const method of ['Runtime.evaluate', 'Runtime.callFunctionOn', 'Runtime.compileScript', 'Runtime.runScript', 'Page.addScriptToEvaluateOnNewDocument', 'Page.setBypassCSP', 'Page.navigateToHistoryEntry', 'Page.reloadX',
-    'DOM.setOuterHTML', 'DOM.setAttributeValue', 'DOM.setNodeValue', 'DOM.performSearch', 'DOM.removeNode', 'CSS.setStyleTexts', 'Input.insertText', 'Network.setExtraHTTPHeaders', 'Network.setRequestInterception', 'Page.getX.evil', 'Evil.getX', 'XPage.reload']) {
+    'DOM.setOuterHTML', 'DOM.setAttributeValue', 'DOM.setNodeValue', 'DOM.performSearch', 'DOM.removeNode', 'CSS.setStyleTexts', 'Input.insertText', 'Network.setExtraHTTPHeaders', 'Network.setRequestInterception', 'Page.getX.evil', 'Evil.getX', 'XPage.reload',
+    'Page.reload', 'Page.navigate', 'Page.stopLoading', 'Emulation.setDeviceMetricsOverride', 'Network.enable', 'Log.enable']) {
     assert.equal(READ_ONLY_CDP.test(method) && !/^(?:\w+)\.get/.test(method), false, method);
   }
   for (const trailing of ['DOM.getDocument; Runtime.evaluate', 'DOM.get-evil', 'DOM.getDocument\n', 'Emulation.setX.y', 'Page.reload; Runtime.evaluate']) assert.equal(READ_ONLY_CDP.test(trailing), false, `anchored: ${JSON.stringify(trailing)}`);

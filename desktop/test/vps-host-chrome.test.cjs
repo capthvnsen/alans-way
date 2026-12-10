@@ -313,7 +313,7 @@ test('real Chromium: recover a missed target, read its effect, and keep the read
     assert.equal(acted.status, 200, JSON.stringify(acted.data));
     assert.match(acted.data.effect.text, /Details ready/);
     const reader = 'window[Symbol.for("hw.snapshotReader")]';
-    const installed = await api(`/v1/tabs/${tab.id}/actions`, 'POST', { action: 'eval', code: `Object.getOwnPropertyDescriptor(window, Symbol.for("hw.snapshotReader")).enumerable`, epoch: tab.epoch });
+    const installed = await api(`/v1/tabs/${tab.id}/actions`, 'POST', { action: 'eval', code: `Object.getOwnPropertyDescriptor(window, Symbol.for("hw.snapshotReader")).enumerable`, epoch: tab.epoch, approval: harnessApproval(tab) });
     assert.equal(installed.data.value, false);
     const snap = await api(`/v1/tabs/${tab.id}/snapshot`);
     assert.match(snap.data.text, /Details ready/);
@@ -453,7 +453,7 @@ test('real Chromium: an agent page cannot reach loopback or metadata by redirect
   // open answers once the page is readable, so wait for its load event before counting images.
   const loadedImages = await api(`/v1/tabs/${ok.id}/actions`, 'POST', { action: 'eval', code: "new Promise((r) => document.readyState === 'complete' ? r() : addEventListener('load', r)).then(() => [...document.images].filter((i) => i.complete && i.naturalWidth).length)", epoch: ok.epoch, approval: harnessApproval(ok) });
   assert.equal(loadedImages.data.value, 3, 'ordinary subresources still load through the filter');
-  const viaEval = await api(`/v1/tabs/${ok.id}/actions`, 'POST', { action: 'eval', code: `location.href='http://u@127.0.0.1:${pb}/secret?eval';1`, epoch: ok.epoch });
+  const viaEval = await api(`/v1/tabs/${ok.id}/actions`, 'POST', { action: 'eval', code: `location.href='http://u@127.0.0.1:${pb}/secret?eval';1`, epoch: ok.epoch, approval: harnessApproval(ok) });
   assert.equal(viaEval.status, 200);
   assert.ok(await seenBlockedUrl('?eval'), 'script navigation was not blocked');
   assert.ok(await until(async () => {

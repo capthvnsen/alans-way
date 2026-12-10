@@ -5,7 +5,7 @@
 // step inside a flow runs through the host's own per-step path, so the commit
 // gate and origin checks apply to it exactly as to a single action.
 const { refsSource } = require('./browser-page.cjs');
-const { looksLikeCommit, isActionUrl, isReadOnlyScript, READ_ONLY_CDP, DEFERRED } = require('./commit-patterns.cjs');
+const { looksLikeCommit, isActionUrl, isReadOnlyScript, isReadOnlyCdp, DEFERRED } = require('./commit-patterns.cjs');
 
 const FLOW_ACTIONS = new Set(['if', 'repeat']);
 const MAX_INNER = 10, MAX_ROUNDS = 20, DEFAULT_ROUNDS = 10, MAX_LEAVES = 60, MAX_TEXT = 2000;
@@ -70,8 +70,7 @@ function innerRisk(step) {
   const method = String(step.method || '');
   if (method === 'Page.reload') return 'uncertain';
   if (method === 'Page.navigate') return typeof step.params?.url === 'string' && isActionUrl(step.params.url) ? 'certain' : null;
-  if (!method || READ_ONLY_CDP.test(method)) return null;
-  if (/^(?:Runtime|DOM)\./.test(method) && scriptRisk(JSON.stringify(step.params || {})) === 'certain') return 'certain';
+  if (!method || isReadOnlyCdp(method, step.params)) return null;
   return 'uncertain';
 }
 function flowRisk(step) {

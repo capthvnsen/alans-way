@@ -612,8 +612,10 @@ test('the cdp action refuses cookie, storage, fetch and script-injection methods
     const refused = await api(`/v1/tabs/${tab.id}/actions`, 'POST', { action: 'cdp', method, params: {}, epoch: tab.epoch });
     assert.equal(refused.status, 400, method);
   }
-  const allowed = await api(`/v1/tabs/${tab.id}/actions`, 'POST', { action: 'cdp', method: 'Emulation.setTouchEmulationEnabled', params: { enabled: false }, epoch: tab.epoch });
-  assert.equal(allowed.status, 200);
+  const gated = await api(`/v1/tabs/${tab.id}/actions`, 'POST', { action: 'cdp', method: 'Emulation.setTouchEmulationEnabled', params: { enabled: false }, epoch: tab.epoch });
+  assert.equal(gated.status, 403);
+  assert.match(gated.data.error, /^commit_required: the DevTools call Emulation\.setTouchEmulationEnabled/);
+  assert.ok(!main.stub.calls.some((c) => c.method === 'Emulation.setTouchEmulationEnabled'), 'unapproved emulation never reaches the page');
 });
 
 test('back and forward without a history entry are errors and keep refs', async () => {
@@ -665,9 +667,10 @@ test('agents cannot reach loopback, link-local or metadata addresses; humans sti
   assert.equal((await act({ action: 'cdp', method: 'Page.navigate', params: { url: 'http://127.0.0.1/' } })).status, 400);
   assert.equal((await act({ action: 'cdp', method: 'Page.navigate', params: {} })).status, 400);
   assert.equal((await act({ action: 'batch', steps: [{ action: 'navigate', url: 'http://localhost/' }] })).data.results[0].error, 'Agents cannot open loopback, link-local or metadata addresses.');
-  const ok = await act({ action: 'cdp', method: 'Page.navigate', params: { url: 'navguard.example/ok' } });
-  assert.equal(ok.status, 200);
-  assert.ok(main.stub.calls.some((c) => c.method === 'Page.navigate' && c.params.url === 'https://navguard.example/ok'), 'cdp navigation goes through the normalized agent URL');
+  const gatedNavigate = await act({ action: 'cdp', method: 'Page.navigate', params: { url: 'navguard.example/ok' } });
+  assert.equal(gatedNavigate.status, 403);
+  assert.match(gatedNavigate.data.error, /^commit_required: the DevTools call Page\.navigate/);
+  assert.ok(!main.stub.calls.some((c) => c.method === 'Page.navigate' && c.params.url === 'https://navguard.example/ok'), 'unapproved cdp navigation never reaches the page');
   const human = await api('/v1/tabs', 'POST', { url: 'http://127.0.0.1:8080/' }, { human: true });
   assert.equal(human.status, 201, 'the human may open a local page');
 });
@@ -1112,15 +1115,15 @@ test('a restore never takes a tab back from the human or overwrites agent work',
 for (const stop of ['cancel', 'deadline']) test(`a VM batch ${stop} preserves finished steps and skips the remaining input`, { timeout: 10000 }, async () => {
   const host = await startHost({ auditActions: true });
   const tab = (await host.api('/v1/tabs', 'POST', { url: 'https://batch.example/' })).data;
-  const gate = host.stub.pause(call => call.method === 'Emulation.setTouchEmulationEnabled');
+  const gate = host.stub.pause(call => call.method === 'Emulation.setDeviceMetricsOverride');
   const controller = new AbortController();
   const response = fetch(host.connection.url + `/v1/tabs/${tab.id}/actions`, {
     method: 'POST', signal: controller.signal,
     headers: { Authorization: `Bearer ${host.connection.token}`, 'X-Hermes-Bot': 'bot-a', 'Content-Type': 'application/json',
       ...(stop === 'deadline' ? { 'X-Alans-Way-Remaining-Ms': '100' } : {}) },
     body: JSON.stringify({ action: 'batch', epoch: tab.epoch, steps: [
-      { action: 'cdp', method: 'Emulation.setTouchEmulationEnabled', params: { enabled: true } },
-      { action: 'cdp', method: 'Emulation.setTouchEmulationEnabled', params: { enabled: false } },
+      { action: 'viewport', width: 800, height: 600 },
+      { action: 'viewport', width: 801, height: 600 },
     ] }),
   }).catch(error => error);
   try {
@@ -1137,7 +1140,7 @@ for (const stop of ['cancel', 'deadline']) test(`a VM batch ${stop} preserves fi
   assert.equal(reply.results[1].ok, false);
   assert.equal(reply.results[1].code, stop === 'cancel' ? 'cancelled' : 'timeout');
   assert.match(reply.results[1].error, /remaining steps did not run/);
-  assert.equal(host.stub.calls.filter(call => call.method === 'Emulation.setTouchEmulationEnabled').length, 1);
+  assert.equal(host.stub.calls.filter(call => call.method === 'Emulation.setDeviceMetricsOverride').length, 1);
 });
 
 // Lid close mid-task, end to end against the real broker: the app's mirror

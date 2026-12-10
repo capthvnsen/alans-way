@@ -471,7 +471,7 @@ test('an unchanged long page does not report its unseen tail as new text', { ski
   assert.equal(reply.data.effect.changed, false, `effect: ${JSON.stringify(reply.data.effect)}`);
   assert.equal(reply.data.effect.text, '');
   // A reveal past the walk cap still reports changed via the whole-page hash.
-  const deep = await api(`/v1/tabs/${tab.id}/actions`, 'POST', { action: 'eval', code: `document.getElementById('tail').classList.remove('hidden')`, epoch: tab.epoch });
+  const deep = await api(`/v1/tabs/${tab.id}/actions`, 'POST', { action: 'eval', code: `document.getElementById('tail').classList.remove('hidden')`, epoch: tab.epoch, approval: harnessApproval(tab) });
   assert.equal(deep.status, 200);
   assert.equal(deep.data.effect.changed, true, `effect: ${JSON.stringify(deep.data.effect)}`);
 });
@@ -491,7 +491,7 @@ test('navigated is true only for a cross-document main-frame navigation', { skip
   assert.ok(tab.id, `tab did not open: ${stderr}`);
   await api(`/v1/tabs/${tab.id}/snapshot`);
   // A same-document pushState updates url without reporting a navigation.
-  const push = await api(`/v1/tabs/${tab.id}/actions`, 'POST', { action: 'eval', code: `history.pushState({}, '', location.pathname + '#sect')`, epoch: tab.epoch });
+  const push = await api(`/v1/tabs/${tab.id}/actions`, 'POST', { action: 'eval', code: `history.pushState({}, '', location.pathname + '#sect')`, epoch: tab.epoch, approval: harnessApproval(tab) });
   assert.equal(push.status, 200, JSON.stringify(push.data));
   assert.equal(push.data.effect.navigated, false);
   assert.ok(push.data.effect.url.endsWith('#sect'), `effect.url: ${push.data.effect.url}`);
@@ -568,11 +568,11 @@ test('a click that starts no tracked work settles without the old 250ms watch', 
   await api(`/v1/tabs/${tab.id}/snapshot`);
   // Wall time on a starved runner says nothing about which watch ran, so
   // record the delays the settle asks its timer for instead.
-  const probe = (await api(`/v1/tabs/${tab.id}/actions`, 'POST', { action: 'eval', epoch: tab.epoch, code: `(() => { const f = window[Symbol.for(${JSON.stringify(FOLLOW_UP_KEY)})]; if (!f) return false; const raw = f.setT; window.__delays = []; f.setT = (fn, ms, ...rest) => { window.__delays.push(ms); return raw(fn, ms, ...rest); }; return true; })()` })).data;
+  const probe = (await api(`/v1/tabs/${tab.id}/actions`, 'POST', { action: 'eval', epoch: tab.epoch, approval: harnessApproval(tab), code: `(() => { const f = window[Symbol.for(${JSON.stringify(FOLLOW_UP_KEY)})]; if (!f) return false; const raw = f.setT; window.__delays = []; f.setT = (fn, ms, ...rest) => { window.__delays.push(ms); return raw(fn, ms, ...rest); }; return true; })()` })).data;
   assert.equal(probe.value, true, `no follow-up tracker on the page: ${JSON.stringify(probe)}`);
   const reply = await api(`/v1/tabs/${tab.id}/actions`, 'POST', { action: 'click', selector: '#qb', epoch: tab.epoch });
   assert.equal(reply.status, 200, JSON.stringify(reply.data));
-  const delays = (await api(`/v1/tabs/${tab.id}/actions`, 'POST', { action: 'eval', epoch: tab.epoch, code: 'window.__delays' })).data.value;
+  const delays = (await api(`/v1/tabs/${tab.id}/actions`, 'POST', { action: 'eval', epoch: tab.epoch, approval: harnessApproval(tab), code: 'window.__delays' })).data.value;
   assert.ok(delays.includes(100), `settle never used the tracked watch: ${JSON.stringify(delays)}`);
   assert.ok(!delays.includes(250), `settle fell back to the old 250ms watch: ${JSON.stringify(delays)}`);
 });
@@ -757,7 +757,7 @@ test('refs from one snapshot survive a page that re-renders its list after every
     { action: 'click', ref: ref(/^Walk dog/, 'input') }, { action: 'click', ref: ref(/^Pay rent/, 'input') },
     { action: 'click', ref: deletes.find((e) => e.row === 'Old task').ref }] });
   assert.ok(reply.data.results.every((r) => r.ok), JSON.stringify(reply.data.results));
-  const state = await act(tab, { action: 'eval', code: "[...document.querySelectorAll('li')].map((li) => li.textContent.trim().replace(/\\s+Hide$/, '') + (li.querySelector('input').checked ? '+' : '')).join(',')" });
+  const state = await act(tab, { action: 'eval', approval: harnessApproval(tab), code: "[...document.querySelectorAll('li')].map((li) => li.textContent.trim().replace(/\\s+Hide$/, '') + (li.querySelector('input').checked ? '+' : '')).join(',')" });
   assert.equal(state.data.value, 'Walk dog+,Pay rent+,Buy milk');
   // With the caller's generation the reply is a delta, and the ticking counter is not a control change.
   assert.ok(Array.isArray(reply.data.changed) && Array.isArray(reply.data.removed), JSON.stringify(reply.data));
@@ -864,7 +864,7 @@ test('rebinding needs evidence: no row text, another hash route, or a partial vi
   assert.equal(stale.status, 409, `a repeated name with no row text was rebound: ${JSON.stringify(stale.data)}`);
   assert.equal(await pageText(tab, '#out'), 'deleted 0');
   const save = snap.elements.find((e) => e.name === 'Save');
-  await act(tab, { action: 'eval', code: "location.hash = '#/b'" });
+  await act(tab, { action: 'eval', approval: harnessApproval(tab), code: "location.hash = '#/b'" });
   const moved = await act(tab, { action: 'click', ref: save.ref });
   assert.equal(moved.status, 409, `a ref followed a control onto another hash route: ${JSON.stringify(moved.data)}`);
   assert.equal(await pageText(tab, '#out'), 'deleted 0');
@@ -934,7 +934,8 @@ test('the app refuses an unapproved commit at dispatch, however it is targeted, 
   await refused({ action: 'press', key: '\r' }, 'a raw carriage return in the focused field');
   await refused({ action: 'eval', code: 'document.title = "x"' }, 'a page script that writes');
   assert.equal((await act(tab, { action: 'eval', code: 'document.title' })).status, 200, 'a page script that only reads is not a commit');
-  await refused({ action: 'cdp', method: 'Runtime.evaluate', params: { expression: '1' } }, 'Runtime.evaluate');
+  assert.equal((await act(tab, { action: 'cdp', method: 'Runtime.evaluate', params: { expression: '1' } })).status, 200, 'a read-only Runtime.evaluate passes');
+  await refused({ action: 'cdp', method: 'Runtime.evaluate', params: { expression: 'document.title = "x"' } }, 'a Runtime.evaluate script that writes');
   await refused({ action: 'cdp', method: 'Input.dispatchKeyEvent', params: { type: 'keyDown', key: 'Enter' } }, 'raw DevTools input');
   await refused({ action: 'reload' }, 'a reload of a page with a commit control');
   await refused({ action: 'navigate', url: `http://bench.example:${port}/checkout/complete` }, 'a same-origin action address');
