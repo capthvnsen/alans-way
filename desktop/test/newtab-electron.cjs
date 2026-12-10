@@ -10,7 +10,8 @@ const profile = process.env.HERMES_TEST_PROFILE || fs.mkdtempSync(path.join(os.t
 const { prepareFixture, quitFixture } = require('./electron-fixture.cjs');
 prepareFixture(profile);
 // A finished first-run wizard; the wizard otherwise stands in for the empty state.
-fs.writeFileSync(path.join(profile, 'preferences.json'), JSON.stringify({ onboarded: true }));
+fs.writeFileSync(path.join(profile, 'preferences.json'), JSON.stringify({ onboarded: true, preview: false,
+  bots: [{ id: '4242', isBot: true, name: 'Scout' }, { id: '5151', isBot: true, name: 'Other' }], selectedBotId: '4242' }));
 require('../src/main.cjs');
 const waitFor = async (read, predicate, timeout = 12000) => {
   const deadline = Date.now() + timeout;
@@ -29,7 +30,7 @@ app.whenReady().then(async () => {
 
   await waitFor(() => evaluate('!document.getElementById("home").classList.contains("hidden")'), Boolean);
   assert.equal(await evaluate('document.querySelectorAll("#tabs .tab:not(.placeholder)").length'), 0, 'An empty workspace renders no Start chip.');
-  assert.equal(await evaluate('document.querySelector("#tabs .tab.placeholder.active .tab-title")?.textContent'), 'New tab', 'The strip shows a New tab for the empty backdrop, as any browser does.');
+  await waitFor(() => evaluate('document.querySelector("#tabs .tab.placeholder.active .tab-title")?.textContent'), text => text === 'New tab', 12000);
   assert.ok((await evaluate('document.querySelector("#tabs .tab.placeholder img.tab-favicon").src')).endsWith('/assets/favicon.svg'), 'A tab that is not on a website yet wears the default favicon.');
   assert.equal(await evaluate('!!document.querySelector(".workspace-footer, #version-label, #build-badge, #workspace-status, #connection-status, #status-more, #shortcuts-button, #home .home-symbol, .home-bottom, #vm-toggle")'), false, 'No footer, version, status or home logo on the main screen.');
   assert.equal(await evaluate('document.getElementById("home").textContent.includes("Local Chromium")'), false);
@@ -54,7 +55,7 @@ app.whenReady().then(async () => {
   // image is actually on screen.
   let bright = 0, status = 0;
   await waitFor(async () => {
-    const shot = await fetch(`${connection.url}/v1/tabs/${tab.id}/screenshot`, { headers: { Authorization: `Bearer ${connection.token}`, 'X-Hermes-Bot': 'shared' } });
+    const shot = await fetch(`${connection.url}/v1/tabs/${tab.id}/screenshot`, { headers: { Authorization: `Bearer ${connection.token}`, 'X-Hermes-Bot': '4242' } });
     status = shot.status;
     if (status !== 200) return false;
     const bitmap = nativeImage.createFromBuffer(Buffer.from((await shot.json()).base64, 'base64')).toBitmap();
@@ -66,7 +67,7 @@ app.whenReady().then(async () => {
   assert.ok(bright > 500, `The backdrop image renders inside the tab (${bright} bright pixels).`);
   const capturePage = newtabWc.capturePage;
   newtabWc.capturePage = () => Promise.reject(new Error('UnknownVizError'));
-  const fallback = await fetch(`${connection.url}/v1/tabs/${tab.id}/screenshot`, { headers: { Authorization: `Bearer ${connection.token}`, 'X-Hermes-Bot': 'shared' } });
+  const fallback = await fetch(`${connection.url}/v1/tabs/${tab.id}/screenshot`, { headers: { Authorization: `Bearer ${connection.token}`, 'X-Hermes-Bot': '4242' } });
   newtabWc.capturePage = capturePage;
   assert.equal(fallback.status, 200, await fallback.clone().text());
   assert.ok(!nativeImage.createFromBuffer(Buffer.from((await fallback.json()).base64, 'base64')).isEmpty(), 'A failed compositor copy falls back to a DevTools capture.');
@@ -127,6 +128,70 @@ app.whenReady().then(async () => {
   const saved = JSON.parse(fs.readFileSync(path.join(profile, 'preferences.json'), 'utf8'));
   assert.equal(saved.savedTabs.length, 0, 'Destroyed tabs are not persisted.');
 
+  // Bot tabs are scoped to the bot being viewed; user tabs stay in every
+  // strip. Selection moves with the bot, hidden pages stay alive, and a
+  // hidden bot's needs-you state still reaches its sidebar row.
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const pick = id => evaluate(`window.workspace.command('open-bot', { id: ${JSON.stringify(id)} }).catch(() => {})`);
+  const selectedBot = () => evaluate('window.workspace.getState().then(value => value.selectedBotId)');
+  const stripIds = () => evaluate(`[...document.querySelectorAll('#tabs .tab:not(.placeholder)')].map(item => item.dataset.tabId)`);
+  const loadedPath = suffix => webContents.getAllWebContents().find(item => item !== wc && item.getURL() === `${base}/${suffix}`);
+  const openScope = async suffix => {
+    const created = await invoke('create-tab', { url: `${base}/${suffix}` });
+    await waitFor(() => loadedPath(suffix), Boolean);
+    return created;
+  };
+  const userScope = await openScope('user-scope');
+  const botA = await openScope('bot-a');
+  await invoke('control', { id: botA.id, controller: 'agent' });
+  state = await evaluate('window.workspace.getState()');
+  assert.equal(state.tabs.find(item => item.id === botA.id).owner, 'bot');
+  assert.equal(state.tabs.find(item => item.id === botA.id).botId, '4242');
+  assert.ok((await stripIds()).includes(botA.id), 'the viewed bot’s tab is listed');
+
+  await invoke('pin-tab', { id: botA.id, pinned: true });
+  await waitFor(async () => (await stripIds())[0] === botA.id && await evaluate(`document.querySelector('#tabs .tab[data-tab-id=${JSON.stringify(botA.id)}]')?.classList.contains('pinned')`), Boolean);
+  state = await evaluate('window.workspace.getState()');
+  assert.equal(state.tabs.find(item => item.id === botA.id).pinned, true, 'a pinned tab is marked in state');
+  await invoke('pin-tab', { id: botA.id, pinned: false });
+  await waitFor(async () => (await stripIds())[0] === userScope.id, Boolean);
+
+  await pick('5151');
+  await waitFor(() => selectedBot(), id => id === '5151');
+  await waitFor(async () => (await stripIds()).includes(userScope.id) && !(await stripIds()).includes(botA.id), Boolean);
+  state = await evaluate('window.workspace.getState()');
+  assert.equal(state.activeTabId, userScope.id, 'another bot’s page is never left on screen');
+  assert.ok(state.tabs.some(item => item.id === botA.id), 'the hidden tab remains in state');
+  assert.ok(loadedPath('bot-a') && !loadedPath('bot-a').isDestroyed(), 'the hidden tab keeps running');
+
+  const botB = await openScope('bot-b');
+  await invoke('control', { id: botB.id, controller: 'agent' });
+  await pick('4242');
+  await waitFor(() => selectedBot(), id => id === '4242');
+  await waitFor(async () => {
+    const ids = await stripIds();
+    return ids.includes(botA.id) && ids.includes(userScope.id) && !ids.includes(botB.id);
+  }, Boolean);
+  state = await evaluate('window.workspace.getState()');
+  assert.equal(state.activeTabId, botA.id, 'returning to a bot restores its own last tab');
+
+  await invoke('control', { id: botA.id, controller: 'human' });
+  state = await evaluate('window.workspace.getState()');
+  assert.equal(state.tabs.find(item => item.id === botA.id).owner, 'user', 'taking a tab back makes it the user’s again');
+  await pick('5151');
+  await waitFor(() => selectedBot(), id => id === '5151');
+  await waitFor(async () => (await stripIds()).includes(botA.id), Boolean, 4000);
+
+  const released = await fetch(`${connection.url}/v1/tabs/${botB.id}/control`, { method: 'POST',
+    headers: { Authorization: `Bearer ${connection.token}`, 'X-Hermes-Bot': '5151', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ controller: 'human', reason: 'login', note: 'Hidden needs you' }) });
+  assert.equal(released.status, 200, await released.clone().text());
+  await pick('4242');
+  await waitFor(() => selectedBot(), id => id === '4242');
+  await waitFor(() => evaluate(`!!document.querySelector('[data-bot-id="5151"] .waiting-badge')`), Boolean);
+  assert.ok(!(await stripIds()).includes(botB.id), 'the waiting bot’s tab itself stays hidden');
+
   console.log('PASS: new tabs open on the Hermes backdrop, no Start chip, empty state keeps the image, workspace chrome is compact.');
+  console.log('PASS: bot tabs follow their bot, hidden tabs keep running, take-back reverts ownership, and hidden needs-you reaches the sidebar.');
   quitFixture(server);
 }).catch(error => { console.error(error.stack); server?.close(); app.exit(1); });

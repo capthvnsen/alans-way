@@ -76,8 +76,20 @@ if (typeof electron === 'string') {
       ] }));
       await launch('selection', base);
       await launch('selection', base);
+      const stale = Date.now() - 13 * 3600000;
+      fs.writeFileSync(path.join(profile, 'preferences.json'), JSON.stringify({ onboarded: true, preview: false, savedTabs: [
+        { url: `${base}/stale`, botId: 'shared', owner: 'user', lastUsedAt: stale },
+        { url: `${base}/stale-pinned`, botId: 'shared', owner: 'user', lastUsedAt: stale, pinned: true },
+        { url: `${base}/stale-active`, botId: 'shared', owner: 'user', lastUsedAt: stale, active: true },
+        { url: `${base}/fresh`, botId: 'shared', owner: 'user', lastUsedAt: Date.now() },
+        { url: `${base}/legacy-clock`, botId: 'shared', owner: 'user' },
+      ] }));
+      await launch('purge', base);
+      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(profile, 'preferences.json'), 'utf8')).savedTabs.map(item => item.url),
+        [`${base}/stale-pinned`, `${base}/stale-active`, `${base}/fresh`, `${base}/legacy-clock`]);
       console.log('PASS: pending restored tabs keep their requested URLs and legacy blank tabs are ignored.');
       console.log('PASS: 15 user tabs retain order and active selection across two launches; tasks stay out.');
+      console.log('PASS: startup purge closes a twelve-hour-old tab while pinned, active, fresh and pre-clock tabs stay.');
     } finally {
       await server.terminate();
       fs.rmSync(profile, { recursive: true, force: true });
@@ -141,6 +153,11 @@ if (typeof electron === 'string') {
       // The navigate command passes through changeController, which bumps the
       // epoch — a reliable sign it ran while the load is still pending.
       await waitFor(state, value => value.tabs[0] && value.tabs[0].epoch >= 2);
+    } else if (phase === 'purge') {
+      const current = await waitFor(state, value => value.tabs.length === 4 && value.tabs.every(tab => tab.url.startsWith(base)));
+      assert.deepEqual(current.tabs.map(tab => tab.url), [`${base}/stale-pinned`, `${base}/stale-active`, `${base}/fresh`, `${base}/legacy-clock`]);
+      assert.equal(current.tabs[0].pinned, true);
+      assert.equal(current.activeTabId, current.tabs[1].id, 'the old active tab is still on screen and exempt');
     } else if (phase === 'popup') {
       // A window.open tab is loaded by Chromium itself; while that first load
       // is pending there is no URL of its own to save.

@@ -17,7 +17,7 @@ const localDriver = process.platform === 'darwin' ? '../src/computer.cjs'
   : '../src/vps-computer.cjs';
 const { connectorReplaced } = require('../src/connector-reload.cjs');
 const { omitIcons } = require('../src/omit-icons.cjs');
-const { retargetMissingTab, normalizeHost } = require('../src/core.cjs');
+const { retargetMissingTab, normalizeHost, wrongHost } = require('../src/core.cjs');
 const watched = [
   __filename,
   path.join(__dirname, '..', 'src', 'omit-icons.cjs'),
@@ -255,6 +255,35 @@ function schemaProblem(schema, value, where) {
   return '';
 }
 const toolsByName = new Map(tools.map((tool) => [tool.name, tool]));
+const STEP_ARGS = Object.keys(toolsByName.get('workspace_computer_action').inputSchema.properties)
+  .filter((key) => !['pid', 'windowId', 'generation', 'expect_host', 'menubar', 'steps'].includes(key));
+// Computer use acts on a real desktop, so an argument that would be ignored is
+// refused instead. `host` is the router's own pin, checked by wrongHost.
+function strayArgument(schema, args) {
+  const allowed = Object.keys(schema.properties);
+  const stray = Object.keys(args).find((key) => args[key] != null && key !== 'host' && !allowed.includes(key));
+  if (stray) return `unknown argument ${JSON.stringify(stray)}; allowed: ${allowed.join(', ') || 'none'}`;
+  for (const step of Array.isArray(args.steps) ? args.steps : []) {
+    for (const [key, value] of Object.entries(step || {})) {
+      // A step may repeat the batch's own window or generation, never name another.
+      if (value == null || STEP_ARGS.includes(key) || (['windowId', 'generation'].includes(key) && value === args[key])) continue;
+      return `unknown argument ${JSON.stringify(key)} in a batch step; allowed: ${STEP_ARGS.join(', ')}`;
+    }
+  }
+  return '';
+}
+// '' unless a batch step failed; otherwise which one, why, and what ran.
+function batchFailure(steps, reply) {
+  const done = Array.isArray(reply?.results) ? reply.results : [];
+  const at = done.findIndex((item) => item?.ok === false || item?.error !== undefined);
+  if (at < 0) return '';
+  const { error, code } = done[at];
+  const before = at === 0 ? 'No step before it ran' : at === 1 ? 'Step 1 ran' : `Steps 1-${at} ran`;
+  const after = /may have (executed|run)/.test(error) ? 'whether this step or later ones ran is unknown' : 'no later step ran';
+  // wrong_window's advice opens with "Nothing was sent", which is only true of a first step.
+  const next = code === 'wrong_window' && at > 0 ? undefined : COMPUTER_NEXT[code];
+  return `Batch failed at step ${at + 1} of ${Array.isArray(steps) ? steps.length : done.length} (${steps?.[at]?.action}): ${error} ${before}; ${after}.${next ? ` ${next}` : ''}`;
+}
 // Keep the two request strings separate even when either contains a delimiter.
 let legacyCredentialWarned = false;
 const connectionKey = connection => JSON.stringify([String(connection.url), String(connection.token), String(connection.botId)]);
@@ -452,7 +481,7 @@ async function computerService() {
   if (!hostChoice.app) {
     const connection = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (connection.botId !== undefined || process.env.HERMES_WORKSPACE_REQUIRE_BOT_CREDENTIALS === '1')
-      throw new Error('Computer broker unavailable. Update the host; untrusted connectors cannot drive the desktop in-process.');
+      throw new Error('Computer broker unavailable: this host offers no computer use, so nothing was sent. Update the app or browser host on it, or connect to one that offers desktop control.');
   }
   return hostChoice.app || !localDriver ? null : require(localDriver).service;
 }
@@ -532,7 +561,11 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) => cal
       throw new Error('Pass a nonempty tabId from cua_alans_way_tabs before using this tool. No request was sent.');
     const invalid = schemaProblem(tool.inputSchema, args, '');
     if (invalid) throw new Error(`Invalid arguments for ${params.name}: ${invalid}. No request was sent.`);
+    const stray = params.name.startsWith('workspace_computer_') && strayArgument(tool.inputSchema, args);
+    if (stray) throw new Error(`Invalid arguments for ${params.name}: ${stray}. No request was sent.`);
     const computer = params.name.startsWith('workspace_computer_') ? await computerService() : null;
+    const elsewhere = params.name.startsWith('workspace_computer_') && wrongHost(args, hostChoice.host);
+    if (elsewhere) throw Object.assign(new Error(elsewhere), { code: 'wrong_host' });
     if (params.name.startsWith('workspace_computer_') && args.windowId !== undefined && !computer && !hostChoice.windowBinding)
       throw new Error('This host cannot select a window. Update it before retrying.');
     const tabPath = `/v1/tabs/${encodeURIComponent(args.tabId || '')}`;
@@ -579,7 +612,7 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) => cal
       case 'workspace_computer_launch':
         if (!hostChoice.launch || (computer && !computer.launch)) throw new Error('This host cannot open apps by name. Use a Mac host that supports it.');
         if (args.app === undefined && args.path === undefined) throw new Error('Give app, path or both.');
-        result = computer ? await computer.launch(args.app, args.path) : await request('/v1/computer/launch', 'POST', { app: args.app, path: args.path });
+        result = computer ? await computer.launch(args.app, args.path) : await request('/v1/computer/launch', 'POST', { app: args.app, path: args.path, expect_host: args.expect_host, host: args.host });
         break;
       case 'workspace_computer_snapshot':
         result = computer
@@ -612,6 +645,8 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) => cal
         result = computer
           ? await leased(() => computer.action(botId, pid, body))
           : await request(`/v1/computer/${encodeURIComponent(String(pid))}/action`, 'POST', body);
+        const failed = body.action === 'batch' && batchFailure(body.steps, result);
+        if (failed) return { isError: true, content: [{ type: 'text', text: JSON.stringify(omitIcons({ error: failed, ...result })) }] };
         break;
       }
       case 'cua_alans_way_action': {
@@ -653,7 +688,10 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) => cal
     return { content: [{ type: 'text', text: JSON.stringify(omitIcons(result)) }] };
   } catch (error) {
     const next = params.name.startsWith('workspace_computer_') ? COMPUTER_NEXT[error.code || error.browserRequest?.code] : undefined;
-    return { isError: true, content: [{ type: 'text', text: withContinuedTab(error, continued) + (next ? ' ' + next : '') }],
+    // The shared transport words its errors for the browser.
+    const text = !params.name.startsWith('workspace_computer_') ? withContinuedTab(error, continued)
+      : String(error.message).replace('Configured browser unavailable', 'Computer use unavailable').replace(/\b([Bb])rowser (action|request)\b/, (_, b, what) => `${b === 'B' ? 'Desktop' : 'desktop'} ${what}`);
+    return { isError: true, content: [{ type: 'text', text: text + (next ? ' ' + next : '') }],
       ...(error.browserRequest ? { _meta: { browserRequest: error.browserRequest } } : {}) };
   } finally { active--; reloadIfReplaced(); }
 }));

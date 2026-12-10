@@ -38,7 +38,7 @@ Electron `safeStorage` uses the operating system’s secure storage where availa
 
 - Hermes Desktop refresh, access and loopback tokens.
 - The native chat API key.
-- A hosted-computer claim session.
+- A hosted-computer claim session, for a computer claimed before hosted setup was withdrawn.
 - Session-only browser and Telegram cookies.
 
 When secure storage is unavailable, the Hermes token and native chat key are kept only in memory for that app run. The app does not write them as plaintext. If a session-cookie keychain call cannot be completed, the app leaves the saved sign-ins alone rather than replacing them with partial data.
@@ -64,7 +64,7 @@ The app itself contacts these services. The optional source-build mode of the in
 | `github.com` | Downloading an update or installer asset; opening release notes or other links you choose | Release asset download requests. Update downloads come from the release tag the app selected. |
 | `web.telegram.org` | Whenever Telegram is shown or running in the left pane | Telegram Web loads and uses your Telegram sign-in, chats, messages and media under Telegram’s own service. |
 | `api.telegram.org` | Bot-token validation during onboarding | The pasted bot token in Telegram’s `getMe` API address. Bot creation with @BotFather itself happens inside Telegram Web, not through this API endpoint. |
-| `openalan.com` | Only for hosted-computer claim/status flow, or links you open | A claim token and random install ID when you paste or open a claim code; the saved session token when polling hosted computer status. Opening download, migration, support or guide links is a normal browser request. |
+| `openalan.com` | Only for the hosted-computer claim/status flow of a previously claimed computer, or links you open | A claim token and random install ID when you paste or open a claim code; the saved session token when polling hosted computer status. Opening download, migration, support or guide links is a normal browser request. |
 | `tailscale.com` | When you choose the onboarding **Install Tailscale** link | A normal browser request for the download page. |
 | `discord.gg` | When you choose a support/Discord link | A normal browser request to open the invite. |
 | `chromewebstore.google.com` | When you browse or install browser extensions | Extension pages and downloads are handled by Chromium and the extension-store integration. Chromium or the store integration can use related Google service endpoints to complete an install. Each extension can have its own network behavior after you install it. |

@@ -41,6 +41,7 @@ function fixture({ diy = true, resume = false, step = 'connect', failure, probe,
   const broadcasts = [];
   const commandSource = source.slice(source.indexOf('  const runCommand = async'), source.indexOf('\n  // Failed actions'));
   const context = {
+    HOSTED_SETUP_ENABLED: true, // these cases exercise the hosted flow with the switch on
     prefs, isSshTarget, nextCloudStep, setCloudStep, cloudError: hostedError,
     modelAuthChild: null, modelAuthGeneration: 0, modelAuthInvalidatedGeneration: 0, modelAuthInvalidDetail: '',
     trustSender() {}, getState: () => ({ step: prefs.cloud?.step }),

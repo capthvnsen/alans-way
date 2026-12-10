@@ -295,6 +295,9 @@ func fixture() throws {
         catch let failure as Fail { try expectFixture(failure.code == "no_window" && failure.message.contains("cmd+n"), "the refusal names a way to open a window: \(failure.message)") }
         do { try validateWindowStep(7, ["action": "click", "x": 1, "y": 1], nil); throw Fail("fixture", "click without a window must be refused") }
         catch let failure as Fail { try expectFixture(failure.code == "no_window", "click needs a window") }
+        let box = SelectedWindow(id: 41, frame: CGRect(x: 100, y: 50, width: 400, height: 300), onScreen: true, titled: true)
+        do { try validateWindowStep(7, ["action": "click", "x": 1, "y": 1], box); throw Fail("fixture", "a point outside the window must be refused") }
+        catch let failure as Fail { try expectFixture(failure.code == "wrong_window", "an outside point is wrong_window: \(failure.code)") }
     case "type-focused":
         fixtureIdle = 2
         _ = try runStep(7, ["action": "type", "text": "final.txt"], windowId: 41)

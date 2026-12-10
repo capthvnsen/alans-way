@@ -177,6 +177,9 @@ body:not(.darwin) .bots-hidden .chat-header{padding-left:52px}
 .tab-spinner{width:14px;height:14px;margin:1px;border:2px solid var(--color-border-strong);border-top-color:var(--color-text-2);border-radius:50%;animation:tab-spin .8s linear infinite}
 @keyframes tab-spin{to{transform:rotate(360deg)}}
 .tab-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+/* The close button sits over the tab's right edge and the title fades out over its last 14px, so both need room or a short title loses its end. */
+.tab:has(.tab-close){padding-right:calc(var(--h-sm) + var(--space-1))}
+.tab:has(.tab-close) .tab-title{padding-right:14px}
 .tab:not(.pinned) .tab-title{flex:1;text-overflow:clip;-webkit-mask-image:linear-gradient(to right,black calc(100% - 14px),transparent);mask-image:linear-gradient(to right,black calc(100% - 14px),transparent)}
 .tab.placeholder .tab-title{-webkit-mask-image:none;mask-image:none}
 .tab-select{display:flex;align-items:center;gap:6px;min-width:0;flex:1;height:100%;padding:0;color:inherit;font-size:inherit;text-align:left;border-radius:var(--radius-sm)}

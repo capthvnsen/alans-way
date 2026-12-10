@@ -17,6 +17,8 @@ const CHROME_PANE_MARKERS = [
 const DIRECT_CHROME_GROUPS = CHROME_GROUP_IDS.map((id) => `[data-tree-split] > div:has(> [data-tree-group="${id}"])`).join(',\n');
 const CHROME_GROUP_MARKERS = CHROME_GROUP_IDS.map((id) => `[data-tree-group="${id}"]`).join(',');
 
+// The narrow-window sheet ([data-narrow-overlay]) stays visible: opening it also lifts Hermes' icon rail over the chat,
+// so hiding the sheet and its scrim left the rail stuck on top of the conversation with nothing to dismiss it.
 const CHAT_ONLY_CSS = `
 ${DIRECT_CHROME_GROUPS},
 [data-tree-split] > div:has(${CHROME_PANE_MARKERS}):not(:has(> [data-tree-group="grp-main"])):not(:has(> [data-tree-group] [data-tree-tab="workspace"])),
@@ -27,9 +29,7 @@ ${DIRECT_CHROME_GROUPS},
 [data-titlebar-cluster],
 [data-slot="statusbar"],
 [data-slot="butterbar"],
-[data-sash-overlap],
-[data-narrow-overlay],
-[data-narrow-overlay-backdrop] {
+[data-sash-overlap] {
   display: none !important;
 }
 `;

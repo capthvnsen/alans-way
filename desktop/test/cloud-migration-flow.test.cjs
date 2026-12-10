@@ -16,10 +16,11 @@ function section(start, end) {
 
 // Run the shipped commands and state projection with fixture-only preferences.
 // No Electron startup, SSH, local migration, clipboard or network is available.
-function fixture(cloud, { sshRun, sshWrite, telegramView = null, openBot = async () => {} } = {}) {
+function fixture(cloud, { sshRun, sshWrite, telegramView = null, openBot = async () => {}, hostedSetupEnabled = true } = {}) {
   const prefs = { onboarded: false, cloud, vpsBrowser: { sshHost: 'user@server.example' } };
   const saved = [];
   const context = vm.createContext({
+    HOSTED_SETUP_ENABLED: hostedSetupEnabled, // most cases exercise the hosted flow with the switch on
     ...onboarding, prefs, sshRun, sshWrite, profileInventoryCommand: require('../src/env-write.cjs').profileInventoryCommand,
     modelAuthChild: null, modelAuthGeneration: 0, modelAuthInvalidatedGeneration: 0, modelAuthInvalidDetail: '',
     cloudModel: require('../src/cloud-model.cjs'), cloudTelegram: require('../src/cloud-telegram.cjs'),
@@ -340,4 +341,37 @@ test('a late bot inventory cannot roll back a manual model choice', async () => 
   assert.equal(f.view().step, 'telegram');
   assert.equal(f.prefs.cloud.tokenedProfiles, undefined);
   assert.equal(f.prefs.cloud.model, 'existing');
+});
+
+// The release switch hides only the ways to START a hosted setup. A profile
+// that already claimed a hosted computer keeps its session, wizard and state.
+test('with hosted setup hidden, an existing hosted profile keeps working exactly as before', async () => {
+  const f = fixture({ sessionEnc: 'fixture', step: 'done', botUsername: 'original_bot', computerName: 'alan-fixture' }, { hostedSetupEnabled: false });
+  f.prefs.onboarded = true;
+  assert.equal(f.view().claimed, true, 'the stored hosted session still claims the cloud view');
+  assert.equal(f.view().diy, false);
+  assert.ok(f.view().supportUrl.includes('session='), 'hosted support stays reachable for the existing profile');
+  await f.command('onboarding-open');
+  assert.equal(f.view().step, 'migrate', 'a completed hosted setup still revisits its migration choice');
+  assert.equal(f.prefs.cloud.sessionEnc, 'fixture', 'the hosted session is preserved');
+  assert.equal(f.prefs.cloud.computerName, 'alan-fixture');
+  assert.equal(f.prefs.cloud.diy, undefined, 'the hosted profile is not rewritten into an own-server setup');
+});
+
+test('with hosted setup hidden, an unfinished hosted setup resumes where it left off', async () => {
+  for (const [step, expected] of [['cloud-wait', 'cloud-wait'], ['connect', 'connect'], ['model', 'migrate'], ['telegram', 'migrate']]) {
+    const f = fixture({ sessionEnc: 'fixture', step }, { hostedSetupEnabled: false });
+    await f.command('onboarding-open');
+    assert.equal(f.view().step, expected, `hosted ${step} must behave exactly as with the switch on`);
+    assert.equal(f.prefs.cloud.sessionEnc, 'fixture');
+  }
+});
+
+test('with hosted setup hidden, a new setup goes straight to the own-server connect step', async () => {
+  const f = fixture({}, { hostedSetupEnabled: false });
+  await f.command('onboarding-open');
+  assert.equal(f.prefs.cloud.diy, true);
+  assert.equal(f.prefs.cloud.step, 'connect');
+  assert.equal(f.view().step, 'connect');
+  assert.equal(f.view().diy, true);
 });

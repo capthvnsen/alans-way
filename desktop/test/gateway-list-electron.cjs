@@ -18,7 +18,9 @@ if (!process.versions.electron) {
     const mock = await createMock({ key: KEY }).listen();
     const webapp = http.createServer((req, res) => {
       if (req.url === '/api/status') { res.setHeader('Content-Type', 'application/json'); return res.end('{"version":"0.23.0"}'); }
-      res.setHeader('Content-Type', 'text/html'); res.end('<!doctype html><title>Webapp fixture</title><main>Webapp</main>');
+      // The parts of Hermes Desktop's narrow layout that matter here: its icon rail is only on screen while its sidebar sheet is open.
+      res.setHeader('Content-Type', 'text/html'); res.end('<!doctype html><title>Webapp fixture</title><main>Webapp</main>'
+        + '<div data-narrow-overlay-backdrop></div><div data-narrow-overlay="sessions">Sessions</div><div data-slot="statusbar">Status</div>');
     });
     await new Promise((resolve) => webapp.listen(0, 'localhost', resolve));
     let failed = false;
@@ -204,6 +206,11 @@ if (!process.versions.electron) {
 
       // Hermes Desktop is always chat-only.
       assert.equal(new URL(webappView.getURL()).searchParams.get('win'), 'secondary', 'secondary flag present');
+      // Hovering the left edge of a narrow page opens that sheet and lifts the rail with it. Hiding the sheet left the rail
+      // alone on top of the conversation, with nothing to close it.
+      const shownAs = (selector) => webappView.executeJavaScript(`getComputedStyle(document.querySelector('${selector}')).display`);
+      await until(async () => await shownAs('[data-slot="statusbar"]') === 'none', 'chat-only rules applied');
+      assert.deepEqual([await shownAs('[data-narrow-overlay]'), await shownAs('[data-narrow-overlay-backdrop]')], ['block', 'block'], 'an opened sheet and its scrim stay visible');
 
       // Bot A on native chat: Arrow keys move one row at a time; Enter on a row opens that bot; the menu picks native chat; the newest Telegram-source conversation opens read-only.
       await run(`document.querySelector('${row('1001')} .bot-open').focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))`);

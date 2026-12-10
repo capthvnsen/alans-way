@@ -1037,7 +1037,7 @@ test('desktop input tools advertise optional expect_host and accept calls carryi
   const { client, seen } = await computerHost(t, ['computer', 'computer-launch-v1'], 'mac');
   const tools = (await client.listTools()).tools;
   for (const [name, args, endpoint, forwarded] of [
-    ['workspace_computer_launch', { app: 'Calculator' }, '/v1/computer/launch', { app: 'Calculator' }],
+    ['workspace_computer_launch', { app: 'Calculator' }, '/v1/computer/launch', { app: 'Calculator', expect_host: 'computer' }],
     ['workspace_computer_action', { pid: 7, action: 'key', key: 'Enter' }, '/v1/computer/7/action', { action: 'key', key: 'Enter', expect_host: 'computer' }],
   ]) {
     const schema = tools.find(tool => tool.name === name).inputSchema;

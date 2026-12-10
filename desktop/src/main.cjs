@@ -22,6 +22,7 @@ const { createAvatarStore, AVATAR_SCHEME } = require('./avatar-store.cjs');
 const { sameOriginWindow, queueWithDeadline, resolveChatSurface, usableSurfaces, surfaceForBot, inboxRow, canvasStripTabs, keepBots, writePrivateJson, normalizePreferences, coalesce, createSaver, createRetry, hostAllowed, fileUrlMatches, linuxTrayUsable, pollTier, watchChange, tailscaleSshHost, tailscaleSshHostAsync, createPointerFeed, createFeaturePoller } = require('./shell-support.cjs');
 const { buildAgentPrompt } = require('./agent-prompt.cjs');
 const { shouldOnboard, pinOnboarding, cloudStep, nextCloudStep, setCloudStep } = require('./onboarding.cjs');
+const { HOSTED_SETUP_ENABLED } = require('./hosted-setup.cjs');
 const { ONBOARDING_SETUP_GUIDE_URL } = require('./onboarding-copy.cjs');
 const cloudClaim = require('./cloud-claim.cjs');
 const cloudStatus = require('./cloud-status.cjs');
@@ -63,6 +64,7 @@ const { listReadExpression, cachedSnapshot, settleSnapshot, readEffect, passClou
 const { createTerminals } = require('./terminal.cjs');
 const { createSignInGate } = require('./sign-in-gate.cjs');
 const { restorePlan, loadPending, savedUrl } = require('./lazy-tabs.cjs');
+const { tabVisibleForBot, partitionStaleTabs } = require('./tab-scope.cjs');
 const { brokerTarget, createVpsBrowser, backoffDelay, toCdpCookie, toElectronCookies, isTailnetHost, resolveSshHostname, createMirrorPusher, prepareMirrorTabs, settleWithin, checkScriptPath } = require('./vps-browser.cjs');
 const { createBrowserSessionStore } = require('./browser-session.cjs');
 const { createDownloadStore, pickDownloadPath } = require('./download-store.cjs');
@@ -103,7 +105,7 @@ if (process.platform === 'win32') app.setAppUserModelId('app.alans-way.localapp'
 // open-url possibly before the window exists, on Windows in the launch or
 // second-instance argv. Either way the token waits in a queue until the
 // window can act on it, and only the newest is kept.
-app.setAsDefaultProtocolClient('alansway');
+if (HOSTED_SETUP_ENABLED) app.setAsDefaultProtocolClient('alansway');
 const claimTokens = cloudClaim.createTokenQueue();
 app.on('open-url', (event, url) => { event.preventDefault(); claimTokens.push(cloudClaim.parseClaimUrl(url)); });
 const pendingPdfs = [];
@@ -283,7 +285,7 @@ function snapshotBrowserTabs() {
   return [...tabs.values()].filter(tab => tab.owner === 'user' && !tab.extensionPage && tab.view?.webContents && !tab.view.webContents.isDestroyed()).flatMap(tab => {
     const url = savedUrl(tab, tab.view.webContents.getURL());
     if (!url || url === 'about:blank') return [];
-    return [{ url: url === NEWTAB_URL ? 'about:blank' : url, botId: tab.botId, owner: 'user', active: tab.id === activeTabId, ...(tab.localPdf ? { localPdf: true } : {}) }];
+    return [{ url: url === NEWTAB_URL ? 'about:blank' : url, botId: tab.botId, owner: 'user', active: tab.id === activeTabId, lastUsedAt: tab.lastUsedAt, ...(tab.pinned === true ? { pinned: true } : {}), ...(tab.localPdf ? { localPdf: true } : {}) }];
   });
 }
 const prefsSaver = createSaver({
@@ -324,7 +326,7 @@ function describeTab(tab, forBot = false) {
   const wc = tab.view?.webContents;
   const url = tab.pendingUrl || (wc && !wc.isDestroyed() ? wc.getURL() : '');
   const info = { id: tab.id, title: tab.title || 'New tab', url, internal: url === NEWTAB_URL || url === 'about:blank', owner: tab.owner, botId: tab.botId, favicon: tab.favicon || '', agentHue: botAccent(tab.botId).hue,
-    controller: tab.controller, epoch: tab.epoch, loading: tab.loading, error: tab.error || '', ...(tab.recoveryUrl ? { recoveryUrl: tab.recoveryUrl } : {}), allowedBots: tab.allowedBots, agentCursor: tab.agentCursor || null, agentBusy: agentInput.isDispatching(tab), extensionPage: tab.extensionPage === true, localPdf: tab.localPdf === true, viewport: tab.viewport || null, host: HOST_LABEL, session: `shared-${HOST_LABEL}`, handoff: tab.handoff || null, handback: liveHandback(tab), takeover: tab.takeover || null };
+    controller: tab.controller, epoch: tab.epoch, loading: tab.loading, error: tab.error || '', ...(tab.recoveryUrl ? { recoveryUrl: tab.recoveryUrl } : {}), allowedBots: tab.allowedBots, agentCursor: tab.agentCursor || null, agentBusy: agentInput.isDispatching(tab), extensionPage: tab.extensionPage === true, localPdf: tab.localPdf === true, pinned: tab.pinned === true, viewport: tab.viewport || null, host: HOST_LABEL, session: `shared-${HOST_LABEL}`, handoff: tab.handoff || null, handback: liveHandback(tab), takeover: tab.takeover || null };
   // While a vault fill holds a bot's tabs, what a page titles itself is not shown to that bot: a script of the page's own could put a value there.
   if (forBot && vaultLock.isLocked(tab)) { info.title = ''; info.favicon = ''; }
   return forBot ? redactTabForBot(info) : info;
@@ -464,14 +466,12 @@ async function remoteRequest(id, operation, body, { human = true, botId = prefs.
 function selectAgent(id) {
   const old = prefs.selectedBotId;
   if (old === id) return;
-  if (tabs.has(activeTabId)) prefs.agentLastTabs[old] = activeTabId;
+  const leaving = tabs.get(activeTabId);
+  if (leaving?.owner === 'bot' && leaving.botId === old) prefs.agentLastTabs[old] = leaving.id;
   if (old) prefs.canvasTabs[old] = canvasTab;
   prefs.selectedBotId = id;
   prefs.remoteControl = false;
   applySurface();
-  const own = [...tabs.values()].filter(tab => tab.botId === id || (tab.allowedBots ?? []).includes(id));
-  const nextLocal = own.some(tab => tab.id === prefs.agentLastTabs[id]) ? prefs.agentLastTabs[id] : own.at(-1)?.id || 'home';
-  activeTabId = nextLocal;
   if (CANVAS_TABS.includes(prefs.canvasTabs[id])) canvasTab = prefs.canvasTabs[id];
   applyLayout();
 }
@@ -481,6 +481,42 @@ const webappCanvas = () => !!webappTarget && (webappPrivate ? webappStatus === '
 // The Canvas tab on screen; a saved Hermes Desktop tab shows the browser while that is unavailable.
 const shownCanvas = () => CANVAS_PAGES[canvasTab] && !webappCanvas() ? 'browser' : canvasTab;
 const shownTabId = () => shownCanvas() === 'browser' ? activeTabId : '';
+function touchTab(tab, at = Date.now()) {
+  tab.lastUsedAt = at;
+  if (tab.owner === 'user') savePreferencesSoon();
+}
+// Human navigation is a takeover even when it does not come through the
+// control button: the page belongs to the user again and is visible everywhere.
+function markUserTab(tab) {
+  if (!tab || tab.owner === 'user') return;
+  tab.owner = 'user';
+  savePreferencesSoon();
+}
+function mostRecentTab(predicate) {
+  let best, bestAt = -1;
+  for (const tab of tabs.values()) {
+    if (!predicate(tab)) continue;
+    const at = Number(tab.lastUsedAt) || 0;
+    if (!best || at >= bestAt) { best = tab; bestAt = at; }
+  }
+  return best;
+}
+function lastBotTab(botId) {
+  const remembered = tabs.get(prefs.agentLastTabs[botId]);
+  if (remembered?.owner === 'bot' && remembered.botId === botId) return remembered;
+  return mostRecentTab(tab => tab.owner === 'bot' && tab.botId === botId);
+}
+// The browser never keeps another bot's page as the active page. When the
+// current tab disappears behind a bot switch, the arriving bot's own recent
+// tab wins, then the user's most recently used tab, then the new-tab page.
+function ensureActiveTabVisible() {
+  if (activeTabId === 'home' || activeTabId === 'vps') return;
+  const current = tabs.get(activeTabId);
+  if (current && tabVisibleForBot(current, prefs.selectedBotId)) return;
+  const next = lastBotTab(prefs.selectedBotId) || mostRecentTab(tab => tab.owner === 'user');
+  activeTabId = next?.id || 'home';
+  if (next) touchTab(next);
+}
 // One shell per bot (key '_' with none selected), run on the saved agent server when there is one. Only showCanvas and the
 // terminal IPC below reach it, and both are driven by the Workspace window itself: no bot, tab, API or MCP call can.
 let terminalNote = '';
@@ -599,7 +635,7 @@ function getState() {
     selectedBotId: prefs.selectedBotId, settingsFieldRevisions: { ...settingsFieldRevisions }, chatWidth: prefs.chatWidth, showBots: prefs.showBots, showBrowser: prefs.showBrowser, savedRemoteUrl: prefs.remoteUrl, remoteUrl: (() => { try { parseRemoteUrl(prefs.remoteUrl); return prefs.remoteUrl; } catch { return ''; } })(),
     remoteStatus, remoteControl: prefs.remoteControl === true, telegramStatus, tabs: [...tabs.values()].map(tab => describeTab(tab)).concat([...vpsTabs.values()]), cloud: cloudView(),
     vpsBrowser: prefs.vpsBrowser, vpsBrowserStatus, vpsBrowserError, handoffs: prefs.handoffs, continuedNotice, macSshHost: prefs.macSshHost || '',
-    platform: process.platform, hostLabel: HOST_LABEL, remotePlatform: prefs.remotePlatform || 'linux',
+    platform: process.platform, hostLabel: HOST_LABEL, remotePlatform: prefs.remotePlatform || 'linux', hostedSetupEnabled: HOSTED_SETUP_ENABLED,
     update: { available: update.available, ready: update.ready, busy: update.busy, error: update.error, justUpdatedFrom: update.justUpdatedFrom,
       popup: shouldShowUpdatePopup({ available: update.available, snoozedUntil: prefs.updateSnoozedUntil, now: Date.now(), busy: update.busy }),
       snoozedUntil: prefs.updateSnoozedUntil || 0,
@@ -690,6 +726,7 @@ function backgroundHost(width = 900, height = 700) {
   return backgroundWindow;
 }
 function applyLayout() {
+  ensureActiveTabVisible();
   const shown = shownTabId();
   const shownTab = tabs.get(shown);
   if (shownTab) loadPendingTab(shownTab);
@@ -1099,7 +1136,7 @@ function reloadBrowserPage(tab) {
   if (tab.error && tab.recoveryUrl) return tab.view.webContents.loadURL(tab.recoveryUrl).catch(() => {});
   return tab.view.webContents.reload();
 }
-function createTab({ url = 'about:blank', filePath = '', openerId = '', botId = prefs.selectedBotId || 'shared', controller = 'human', owner = controller === 'agent' ? 'bot' : 'user', options, skipLoad = false, defer = false, activate = true, extensionPage = false, localPdf = false } = {}) {
+function createTab({ url = 'about:blank', filePath = '', openerId = '', botId = prefs.selectedBotId || 'shared', controller = 'human', owner = controller === 'agent' ? 'bot' : 'user', options, skipLoad = false, defer = false, activate = true, extensionPage = false, localPdf = false, pinned = false, lastUsedAt = 0 } = {}) {
   if (tabs.size >= 40) throw new Error('Close a tab before opening another.');
   if (filePath) {
     filePath = pdfFile(filePath);
@@ -1115,7 +1152,7 @@ function createTab({ url = 'about:blank', filePath = '', openerId = '', botId = 
     webPreferences: { ...options?.webPreferences, preload: undefined, partition: 'persist:browser', contextIsolation: true, nodeIntegration: false, sandbox: true,
       webSecurity: true, navigateOnDragDrop: false, plugins: true, backgroundThrottling: false } });
   view.setBackgroundColor('#0b0b0c');
-  const tab = { id: crypto.randomUUID(), openerId, view, requestedUrl: skipLoad ? '' : targetUrl, ...(defer && !skipLoad ? { pendingUrl: targetUrl } : {}), owner, botId: String(botId).slice(0, 100), controller, extensionPage, localPdf, epoch: 1, title: filePath ? path.basename(filePath) : defer ? new URL(targetUrl).hostname || 'New tab' : 'New tab', loading: false, allowedBots: [], refs: new Set(), generation: 0, queue: Promise.resolve() };
+  const tab = { id: crypto.randomUUID(), openerId, view, requestedUrl: skipLoad ? '' : targetUrl, ...(defer && !skipLoad ? { pendingUrl: targetUrl } : {}), owner, botId: String(botId).slice(0, 100), controller, extensionPage, localPdf, pinned: pinned === true, lastUsedAt: Number.isFinite(lastUsedAt) && lastUsedAt > 0 ? lastUsedAt : Date.now(), epoch: 1, title: filePath ? path.basename(filePath) : defer ? new URL(targetUrl).hostname || 'New tab' : 'New tab', loading: false, allowedBots: [], refs: new Set(), generation: 0, queue: Promise.resolve() };
   if (controller === 'agent') tab.agentSince = Date.now();
   vaultLock.watch(tab, view.webContents);
   tabs.set(tab.id, tab);
@@ -1170,6 +1207,7 @@ function createTab({ url = 'about:blank', filePath = '', openerId = '', botId = 
   view.webContents.on('did-start-loading', () => { tab.loading = true; tab.error = ''; broadcast(); });
   view.webContents.on('did-start-navigation', (_event, url, inPlace, isMainFrame) => {
     if (!isMainFrame || inPlace) return;
+    if (!agentInput.isDispatching(tab)) touchTab(tab);
     // Any navigation supersedes a restored URL still waiting to load, or showing the tab would load the old page over it.
     tab.pendingUrl = '';
     // getURL()/reload() still name the old committed page until this commits.
@@ -1230,7 +1268,10 @@ function createTab({ url = 'about:blank', filePath = '', openerId = '', botId = 
   // During teardown the hosts are already gone and cleanup only throws, and
   // app.exit() tears down without before-quit, so check the host itself.
   view.webContents.on('destroyed', () => { if (!isQuitting && tabs.has(tab.id) && !tab.host?.isDestroyed()) closeTab(tab.id); });
-  if (activate) { prefs.remoteControl = false; activeTabId = tab.id; canvasTab = 'browser'; }
+  if (activate && tabVisibleForBot(tab, prefs.selectedBotId)) {
+    prefs.remoteControl = false; activeTabId = tab.id; canvasTab = 'browser';
+    if (tab.owner === 'bot' && tab.botId === prefs.selectedBotId) prefs.agentLastTabs[tab.botId] = tab.id;
+  }
   applyLayout(); broadcast();
   if (!skipLoad && !defer) signInGate.load(view.webContents, targetUrl, { alive: () => tabs.has(tab.id) });
   savePreferencesSoon();
@@ -1251,7 +1292,11 @@ function closeTab(id) {
   if (tab.view.webContents) extensionHost?.removeTab(tab.view.webContents);
   tab.host?.contentView.removeChildView(tab.view);
   tab.view.webContents?.close();
-  if (activeTabId === id) activeTabId = [...tabs.keys()].at(-1) || 'home';
+  if (activeTabId === id) {
+    const next = [...tabs.values()].filter(item => tabVisibleForBot(item, prefs.selectedBotId)).at(-1);
+    activeTabId = next?.id || 'home';
+    if (next) touchTab(next);
+  }
   savePreferences(); applyLayout(); broadcast();
 }
 // The settle tracker is planted on an agent tab before its first document
@@ -1508,7 +1553,14 @@ function notifyHandback(info) {
   notifiedHandbacks.add(key);
   showNotice(`${info.host}:${info.id}`, { title: `${nameForBot(info.botId) || 'Your agent'} needs you`, body: h.note || HANDBACK_TEXT[h.reason] || '' }, () => {
     if (!(info.host === 'vps' ? vpsTabs : tabs).has(info.id)) return;
-    // A collapsed browser pane would hide the badge and the banner.
+    // A collapsed browser pane would hide the badge and the banner. A local
+    // bot tab is reached through its bot, never by putting another bot's page
+    // on screen.
+    const local = info.host === 'vps' ? null : tabs.get(info.id);
+    if (local?.owner === 'bot' && local.botId !== prefs.selectedBotId && prefs.bots.some((bot) => bot.id === local.botId)) {
+      selectAgent(local.botId);
+      savePreferencesSoon();
+    }
     if (prefs.showBrowser === false) { prefs.showBrowser = true; savePreferencesSoon(); }
     activateTab(info.id, info.host).then(broadcast, () => {});
   });
@@ -1530,7 +1582,14 @@ async function activateTab(tabId, host) {
   const screen = remote || tabId === 'vps';
   if (screen ? shownCanvas() !== 'screen' : shownTabId() !== tabId) prefs.remoteControl = false;
   if (screen) canvasTab = 'screen';
-  else { canvasTab = 'browser'; activeTabId = tabs.has(tabId) ? tabId : 'home'; }
+  else {
+    canvasTab = 'browser'; activeTabId = tabs.has(tabId) ? tabId : 'home';
+    const tab = tabs.get(activeTabId);
+    if (tab) {
+      touchTab(tab);
+      if (tab.owner === 'bot' && tab.botId === prefs.selectedBotId) prefs.agentLastTabs[tab.botId] = tab.id;
+    }
+  }
   if (remote) {
     activeVpsTabId = '';
     await remoteRequest(tabId, 'activate', {});
@@ -1618,7 +1677,7 @@ async function openExtension(key, anchor) {
   if (!tabs.has(activeTabId)) createTab({});
   const targetId = activeTabId, tab = tabs.get(targetId);
   // An extension popup may fill the page. Invalidate new agent actions first.
-  if (tab) { changeController(tab.id, 'human'); await tab.queue; }
+  if (tab) { changeController(tab.id, 'human'); markUserTab(tab); await tab.queue; }
   if (activeTabId !== targetId || (tab && !tabs.has(tab.id))) throw new Error('The selected tab changed. Open the extension again on the intended tab.');
   const details = { eventType: 'click', extensionId: item.id, tabId: tab.view.webContents.id, alignment: 'bottom',
     anchorRect: { x: Number.isFinite(anchor?.x) ? anchor.x - 28 : win.getContentBounds().width - 90, y: Number.isFinite(anchor?.y) ? anchor.y - 28 : 100, width: 28, height: 28 } };
@@ -2310,6 +2369,13 @@ async function claimWithToken(token) {
   // A stored session means this token (or an earlier one) already claimed the
   // computer: resume the wizard, or ignore a stale link once setup is done.
   if (cloudSession()) { if (prefs.cloud?.step !== 'done') startCloudOnboarding(); return; }
+  if (!HOSTED_SETUP_ENABLED) {
+    // Do not consume a single-use token for a setup path this release cannot
+    // finish. Send the person to the own-server flow instead.
+    cloudError = 'This claim link is not supported by this release. Use your own server setup instead.';
+    startCloudOnboarding();
+    return;
+  }
   try {
     // Encryption is checked before the POST: the token is single-use, so a
     // machine that cannot store the session must fail before consuming it.
@@ -2425,12 +2491,12 @@ function registerIpc() {
       }
       case 'navigate': {
         if (isVpsTab(value.id)) { await navigateVps(value.id,value.url); break; }
-        const tab = tabs.get(value.id); if (tab) { changeController(tab.id, 'human'); const target = pageUrl(value.url); tab.requestedUrl = target; tab.pendingUrl = ''; await signInGate.load(tab.view.webContents, target, { alive: () => tabs.has(tab.id) }); } break;
+        const tab = tabs.get(value.id); if (tab) { changeController(tab.id, 'human'); markUserTab(tab); touchTab(tab); const target = pageUrl(value.url); tab.requestedUrl = target; tab.pendingUrl = ''; await signInGate.load(tab.view.webContents, target, { alive: () => tabs.has(tab.id) }); } break;
       }
       case 'history': {
         if (isVpsTab(value.id)) { await remoteRequest(value.id,'control',{controller:'human'}); await remoteRequest(value.id,'human-actions',{action:value.action}); break; }
         const tab = tabs.get(value.id); if (!tab) break;
-        changeController(tab.id, 'human'); const history = tab.view.webContents.navigationHistory;
+        changeController(tab.id, 'human'); markUserTab(tab); touchTab(tab); const history = tab.view.webContents.navigationHistory;
         if (value.action === 'back' && history.canGoBack()) history.goBack();
         if (value.action === 'forward' && history.canGoForward()) history.goForward();
         if (value.action === 'reload') await reloadBrowserPage(tab);
@@ -2446,7 +2512,21 @@ function registerIpc() {
         // Take back on the takeover notice keeps bots off the tab for a minute,
         // and its epoch bump voids any takeover still waiting out the grace.
         if (tab && value.takeBack === true) tab.tookBackUntil = Date.now() + TAKE_BACK_MS;
-        return changeController(value.id, value.controller);
+        // A hand through the workspace control transfers ownership with it:
+        // given tabs belong to their recipient bot; taken-back tabs are the user's again.
+        const previous = tab ? { owner: tab.owner, botId: tab.botId } : null;
+        if (tab && value.controller === 'agent') {
+          const recipient = tab.botId !== 'shared' ? tab.botId : prefs.selectedBotId || '';
+          if (recipient) { tab.owner = 'bot'; tab.botId = recipient; }
+        } else if (tab) tab.owner = 'user';
+        try {
+          const info = changeController(value.id, value.controller);
+          savePreferencesSoon();
+          return info;
+        } catch (error) {
+          if (previous) { tab.owner = previous.owner; tab.botId = previous.botId; }
+          throw error;
+        }
       }
       case 'share-page': {
         const tab = tabs.get(shownTabId());
@@ -2528,6 +2608,11 @@ function registerIpc() {
       case 'set-bot-avatar': avatarStore.set(value); savePreferences(); break;
       case 'remove-avatar': avatarStore.remove(value.avatarId); savePreferences(); break;
       case 'add-extension': await extensionStore.importFolder(); break;
+      case 'pin-tab': {
+        const tab = tabs.get(value.id); if (!tab) throw new Error('Tab not found.');
+        tab.pinned = value.pinned === true;
+        savePreferencesSoon(); broadcast(); break;
+      }
       case 'pin-extension': extensionStore.pin(value.key, value.pinned); break;
       case 'enable-extension': extensionPopup?.destroy(); await extensionStore.setEnabled(value.key, value.enabled); break;
       case 'remove-extension': extensionPopup?.destroy(); await extensionStore.remove(value.key); break;
@@ -2899,6 +2984,10 @@ function registerIpc() {
       case 'onboarding-done': prefs.onboarded = true; savePreferences(); break;
       case 'onboarding-open': {
         const cloud = prefs.cloud;
+        const existingHosted = cloud?.sessionEnc && cloud.diy !== true;
+        if (!HOSTED_SETUP_ENABLED && !existingHosted && cloud?.diy !== true) {
+          prefs.cloud = { ...(cloud && typeof cloud === 'object' ? cloud : {}), diy: true, step: 'connect' };
+        }
         // Revisit the hosted migration choice without repeating provisioning
         // or offering migration to a server that already runs Hermes.
         if (cloud?.sessionEnc && cloud.diy !== true && ['migrate', 'model', 'telegram', 'done'].includes(cloud.step)) {
@@ -3784,7 +3873,7 @@ function startApi() {
       return response > 0;
     },
   });
-  const computerRoutes = require('./computer-http.cjs').createComputerRoutes({ hostComputer, desktopLease, desktopApproval, nameForBot, readJson, intParam, identityFor: (req, botId) => approvalIdentity(registryFile(app.getPath('userData')), req.headers.authorization, botId, API_TOKEN) });
+  const computerRoutes = require('./computer-http.cjs').createComputerRoutes({ host: HOST_LABEL, hostComputer, desktopLease, desktopApproval, nameForBot, readJson, intParam, identityFor: (req, botId) => approvalIdentity(registryFile(app.getPath('userData')), req.headers.authorization, botId, API_TOKEN) });
   apiServer = http.createServer(async (req, res) => {
     const send = (status, data) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)); };
     // No browser-origin requests or CORS: this endpoint is for the paired native connector.
@@ -3878,6 +3967,7 @@ function startApi() {
       await settleWithin(loadPendingTab(tab), PENDING_LOAD_WAIT_MS);
       if (req.method === 'GET' && !match[2]) return send(200, describeTab(tab, true));
       tab.lastAgentActivity = Date.now();
+      touchTab(tab, tab.lastAgentActivity);
       activityLoopWake();
       // A bounded backlog of pending reads per tab: a bot cannot stack up
       // snapshots or screenshots that would drain after a human takeover.
@@ -3966,7 +4056,7 @@ function startApi() {
             throw takeoverError(error);
           } finally { if (!wc.isDestroyed()) wc.off('did-start-navigation', onMove); }
         }, TAB_ACTION_MS, () => { closed = true; });
-        action.then(() => {}, () => {}).finally(() => { tab.pendingActions--; tab.lastAgentActivity = Date.now(); activityLoopWake(); });
+        action.then(() => {}, () => {}).finally(() => { tab.pendingActions--; tab.lastAgentActivity = Date.now(); touchTab(tab, tab.lastAgentActivity); activityLoopWake(); });
         tab.queue = tail;
         const result = await action;
         // The bot is acting on the tab again; human_returned has done its job.
@@ -4123,17 +4213,32 @@ function buildMenu() {
     { label: 'Help', submenu: [{ id: 'workspace-shortcuts', label: 'Keyboard Shortcuts', accelerator: 'CmdOrCtrl+/', click: () => win.webContents.send('workspace:shortcuts') }, ...(prefs?.cloud?.sessionEnc ? [{ type: 'separator' }, { label: 'Get help', click: () => shell.openExternal(cloudView().supportUrl).catch(() => {}) }] : [])] },
   ]));
 }
+function purgeStaleTabs(now = Date.now()) {
+  const shown = shownTabId();
+  const entries = [...tabs.values()].map(tab => ({ id: tab.id, owner: tab.owner, botId: tab.botId, controller: tab.controller,
+    pinned: tab.pinned, lastUsedAt: tab.lastUsedAt, agentSince: tab.agentSince, lastAgentActivity: tab.lastAgentActivity,
+    loading: tab.loading, pendingActions: tab.pendingActions, agentBusy: agentInput.isDispatching(tab), handback: liveHandback(tab, now),
+    onScreen: tab.id === shown }));
+  for (const tab of partitionStaleTabs(entries, now).purge) closeTab(tab.id);
+}
 function restoreBrowserTabs() {
   activeTabId = 'home';
   // Older saves mixed task and user tabs without recording their origin.
   const legacy = prefs.savedTabs.filter(item => !item.owner && item.botId && item.botId !== 'shared');
   if (legacy.length) prefs.legacySavedTabs = [...(Array.isArray(prefs.legacySavedTabs) ? prefs.legacySavedTabs : []), ...legacy];
-  const saved = prefs.savedTabs.filter(item => item.owner === 'user' || (!item.owner && (!item.botId || item.botId === 'shared')));
-  for (const { item, defer } of restorePlan(saved)) {
+  const now = Date.now();
+  const saved = prefs.savedTabs
+    .filter(item => item.owner === 'user' || (!item.owner && (!item.botId || item.botId === 'shared')))
+    // Saves from before this clock existed start it now rather than being
+    // blamed for twelve hours they never got to count.
+    .map(item => ({ ...item, lastUsedAt: Number.isFinite(item.lastUsedAt) && item.lastUsedAt > 0 ? item.lastUsedAt : now, onScreen: item.active === true }));
+  const { keep } = partitionStaleTabs(saved, now);
+  for (const { item, defer } of restorePlan(keep)) {
     try {
+      const options = { botId: item.botId, activate: false, pinned: item.pinned === true, lastUsedAt: item.lastUsedAt };
       const tab = /^file:\/\//i.test(item.url)
-        ? createTab({ filePath: fileURLToPath(item.url), botId: item.botId, activate: false })
-        : createTab({ url: item.url, botId: item.botId, localPdf: item.localPdf === true, defer, activate: false });
+        ? createTab({ filePath: fileURLToPath(item.url), ...options })
+        : createTab({ url: item.url, localPdf: item.localPdf === true, defer, ...options });
       if (item.active === true) activeTabId = tab.id;
     } catch {}
   }
@@ -4189,6 +4294,7 @@ function createWindow() {
   const telegramContents = telegramView.webContents;
   signInGate.load(telegramContents, () => prefs.selectedBotId ? `${TELEGRAM}#${prefs.selectedBotId}` : TELEGRAM, { alive: () => telegramView?.webContents === telegramContents });
   restoreBrowserTabs();
+  purgeStaleTabs();
   pdfWindowReady = true;
   for (const file of pendingPdfs.splice(0)) receivePdf(file);
   win.on('enter-full-screen', broadcast); win.on('leave-full-screen', broadcast);
@@ -4253,6 +4359,7 @@ function createWindow() {
       if (tab.controller !== 'agent' || tab.extensionPage || tab.pendingActions > 0 || agentInput.isDispatching(tab)) continue;
       if (now - Math.max(tab.agentSince || 0, tab.lastAgentActivity || 0) > idleMs) changeController(tab.id, 'human', 'idle');
     }
+    purgeStaleTabs(now);
   }, 30000).unref();
   syncCaptchaWatch();
   const vpsConfigured = () => Boolean(prefs?.vpsBrowser?.brokerSshHost || prefs?.vpsBrowser?.sshHost);
@@ -4356,6 +4463,7 @@ else {
     hermesHub = createHermesHub({
       load: loadHermesPersisted,
       persist: saveHermesPersisted,
+      openAuthUrl: (url) => shell.openExternal(url),
       notify: () => { pushHermesState(); broadcast(); nudgeGatewayLink(); },
     });
     pushHermesState();
@@ -4523,7 +4631,7 @@ else {
     },
     quit: () => app.quit(),
     exit: code => app.exit(code),
-    teardown: () => { isQuitting = true; killTrackedChildren(); sshForward.stop(); hostComputer?.close(); try { clearTimeout(modelAuthChild?.timeout); modelAuthChild?.child.kill(); } catch {} pointerFeed?.stop(); clearTimeout(activityTimer); clearInterval(idleTimer); clearInterval(captchaTimer); clearTimeout(onlineTimer); vpsPoller?.stop(); vpsMirrorPoller?.stop(); clearTimeout(vpsMirrorDebounce); prefsSaver.flush(); nativeChat?.flush(); tray?.destroy(); apiServer?.close(); },
+    teardown: () => { isQuitting = true; killTrackedChildren(); sshForward.stop(); hostComputer?.close(); try { clearTimeout(modelAuthChild?.timeout); modelAuthChild?.child.kill(); } catch {} pointerFeed?.stop(); clearTimeout(activityTimer); clearInterval(idleTimer); clearInterval(captchaTimer); clearTimeout(onlineTimer); vpsPoller?.stop(); vpsMirrorPoller?.stop(); clearTimeout(vpsMirrorDebounce); hermesHub?.dispose(); prefsSaver.flush(); nativeChat?.flush(); tray?.destroy(); apiServer?.close(); },
     onSaveError: error => logError('browser-save', error),
     onTeardownError: error => logError('quit-teardown', error),
   });

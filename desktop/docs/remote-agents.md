@@ -55,14 +55,14 @@ Client JSON: `{"url": "https://YOUR_PROXY/mcp", "headers": {"Authorization": "Be
 
 ## Desktop input approval
 
-Desktop input from a remote agent needs your OK on your computer. The first `workspace_computer_launch` or `workspace_computer_action` from an agent you have not added to Alan's Workspace opens a prompt there:
+Desktop input from a remote agent needs your OK on your computer. The first `workspace_computer_launch`, `workspace_computer_menu` or `workspace_computer_action` from an agent you have not added to Alan's Workspace opens a prompt there:
 
 > Let BOT NAME use the apps on this computer? **Deny** · **Allow** · **Always allow**
 
 - **Allow** lasts until that agent has been idle for 30 minutes. **Always allow** remembers the bot ID.
 - The prompt waits 40 seconds. Unanswered, the call fails with `desktop_approval_required` and nothing is sent; the agent is told to ask you and retry.
 - **Deny** fails the call with `desktop_approval_denied`; the agent is told not to retry, and its calls for the next minute are refused without asking again.
-- Reads (`workspace_computer_apps`, `_snapshot`, `_screenshot`, `_menu`) never ask.
+- Reads (`workspace_computer_apps`, `_snapshot`, `_screenshot`) never ask. `_menu` asks because it holds the desktop lease.
 - Hermes bots in your Workspace bot list and overseer bots (`HERMES_OVERSEER_BOTS`) never ask: Hermes asks you in its own chat before computer use.
 - To undo **Always allow**: quit Alan's Workspace, remove the ID from `desktopTrustedBots` in `~/Library/Application Support/Hermes Workspace/preferences.json`, start it again.
 

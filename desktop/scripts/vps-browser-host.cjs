@@ -146,6 +146,7 @@ async function serve() {
   process.env.ALANS_WAY_AGENT_DESKTOP = '1';
   const desktop = require(process.platform === 'darwin' ? '../src/computer.cjs' : '../src/vps-computer.cjs');
   const computerRoutes = require('../src/computer-http.cjs').createComputerRoutes({
+    host: 'vps',
     hostComputer: desktop.service, desktopLease: require('../src/computer-helper.cjs').createDesktopLease(),
     nameForBot: id => botNames.get(id) || id, readJson: read, intParam,
   });

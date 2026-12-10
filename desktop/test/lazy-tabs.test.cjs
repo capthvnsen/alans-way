@@ -81,7 +81,7 @@ test('a loaded tab saves what it showed, an uncommitted navigation its target', 
 test('main.cjs wires the loader into every way a waiting tab becomes used', () => {
   const main = require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/main.cjs'), 'utf8');
   assert.match(main, /requireActor\(tab, botId[^\n]*\n\s*await settleWithin\(loadPendingTab\(tab\)/, 'agent API loads after the actor check, before any read or action');
-  assert.match(main, /function applyLayout\(\) \{\n\s*const shown = shownTabId\(\);\n\s*const shownTab = tabs\.get\(shown\);\n\s*if \(shownTab\) loadPendingTab\(shownTab\)/, 'showing a tab loads it');
+  assert.match(main, /function applyLayout\(\) \{\n\s*ensureActiveTabVisible\(\);\n\s*const shown = shownTabId\(\);\n\s*const shownTab = tabs\.get\(shown\);\n\s*if \(shownTab\) loadPendingTab\(shownTab\)/, 'showing a tab loads it');
   assert.match(main, /tab\.requestedUrl = target; tab\.pendingUrl = ''/, 'navigating a waiting tab drops its old destination');
   assert.match(main, /function reloadBrowserPage\(tab\) \{\n\s*if \(tab\.pendingUrl\) return loadPendingTab\(tab\)/, 'reload loads a waiting tab');
 });

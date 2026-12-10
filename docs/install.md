@@ -8,12 +8,11 @@ The source is MIT licensed. The built app includes one GPL-3.0 component, so the
 
 ## Before you start
 
-You need what the first screen asks for:
+You need what the first screen asks for. This release connects only to a server you control; there is no hosted-computer option in setup.
 
 > **Before you start**<br>
-> You need one of these before setup can connect this computer.<br>
-> Your own Hermes server: a computer already running Hermes that you can reach over SSH at its Tailscale IP address. Read the setup steps · Use my own server<br>
-> A claim code from openalan.com for a hosted bot. Paste a claim code
+> You need this before setup can connect this computer.<br>
+> Your own Hermes server: a computer already running Hermes that you can reach over SSH at its Tailscale IP address. Read the setup steps · Use my own server
 
 For the own-server path, that means:
 
@@ -201,8 +200,8 @@ Match the exact message first.
 | --- | --- |
 | `Enter the server SSH address as user@Tailscale-IP.` | Re-enter the server as a user plus literal Tailscale IP. Do not use a DNS or SSH alias in strict tailnet mode. |
 | `Could not reach <address> over SSH. Check the address and your key, then try again.` | Confirm Tailscale is connected on both machines and that `ssh <address>` works without a password prompt on this computer. |
-| `Tailscale is not installed on this computer. Install it, then check again.` | Install Tailscale, sign this computer into the same tailnet, then choose **Check again**. This exact message belongs to the hosted-computer pairing path. |
-| `Secure storage is unavailable on this computer.` | Unlock or enable the operating system keychain/credential storage, then restart the app. Without it the app cannot safely keep the hosted setup session. |
+| `Tailscale is not installed on this computer. Install it, then check again.` | Install Tailscale, sign this computer into the same tailnet, then choose **Check again**. This exact message belongs to the hosted-computer pairing path, which remains only for computers claimed before hosted setup was withdrawn. |
+| `Secure storage is unavailable on this computer.` | Unlock or enable the operating system keychain/credential storage, then restart the app. Without it the app cannot safely keep the hosted setup session of a previously claimed computer. |
 | `The saved address is invalid. Re-enter it as user@Tailscale-IP.` | Open **Settings → Connections**, correct the saved server address, save it, and run the check again. |
 | `the downloaded installer did not match its checksum - nothing was installed` | Do not run that Windows file. Download again with `scripts/install-windows.ps1`; if it repeats, treat the release as broken. |
 | `the downloaded installer did not complete; the previous app was restored` | Reopen the previous app or rerun the installer. The script restored the old copy. |

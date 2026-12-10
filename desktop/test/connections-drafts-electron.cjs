@@ -66,7 +66,7 @@ const handle = ipcMain.handle.bind(ipcMain);
 ipcMain.handle = (channel, handler) => handle(channel, channel !== 'workspace:command' ? handler : async (event, name, value) => {
   const call = { name, value, at: Date.now() }; calls.push(call);
   if (seams.has(name)) { call.intercepted = true; return seams.get(name)(value); }
-  if (!['settings', 'settings-write-status', 'open-bot', 'agent-prompt', 'remote-status', 'remote-control'].includes(name)) throw Error('Unapproved fixture command: ' + name);
+  if (!['settings', 'settings-write-status', 'open-bot', 'agent-prompt', 'remote-status', 'remote-control', 'onboarding-open', 'cloud-diy', 'onboarding-done'].includes(name)) throw Error('Unapproved fixture command: ' + name);
   const result = await handler(event, name, value);
   const gate = gates.find(g => !g.entered && g.match(name, value));
   if (gate) { gate.entered = true; await gate.pending; if (gate.error) throw Error(gate.error); }
@@ -320,6 +320,25 @@ app.whenReady().then(async () => {
     await fill('#mac-ssh-host', `not-checked@${fixtureTailnet}`); release({ ok: true, detail: 'OLD_PATH_RESULT' }); await frame(); await pause(50);
     assert.doesNotMatch(await js('document.getElementById("settings-content").innerText'), /OLD_PATH_RESULT|SSH path checked/);
     assert.equal(await js('document.getElementById("mac-ssh-host").value'), `not-checked@${fixtureTailnet}`);
+  });
+  await check('hosted setup is hidden and the wizard opens straight on the own-server connect step', async () => {
+    await js('workspace.command("onboarding-open", {})');
+    await wait(() => js('!!document.getElementById("ob-diy-host")'));
+    assert.equal(await js('workspace.getState().then(s => s.hostedSetupEnabled)'), false);
+    assert.equal(await js('document.getElementById("onboarding").classList.contains("hidden")'), false);
+    assert.equal(await js('!!document.getElementById("ob-claim-code")'), false);
+    const connectText = await js('document.getElementById("onboarding").innerText');
+    assert.match(connectText, /Use your own server/);
+    assert.doesNotMatch(connectText, /claim|openalan\.com|hosted/i);
+    // Backing out lands on a first step that offers only the own-server path.
+    await js('[...document.querySelectorAll("#onboarding .onboarding-actions button")].find(b=>b.textContent==="Back").click()');
+    await wait(() => js('document.getElementById("onboarding").innerText.includes("Welcome to Alan’s Workspace")'));
+    assert.equal(await js('!!document.getElementById("ob-claim-code")'), false);
+    const firstText = await js('document.getElementById("onboarding").innerText');
+    assert.match(firstText, /Use my own server/);
+    assert.doesNotMatch(firstText, /claim|openalan\.com|hosted/i);
+    await js('workspace.command("onboarding-done", {})');
+    await wait(() => js('document.getElementById("onboarding").classList.contains("hidden")'));
   });
   for (const size of [[1280, 800], [1120, 800], [1024, 800], [840, 800]]) await check(`${size.join('x')}: trusted forward/reverse keyboard routes keep focus visible and drafts recoverable`, async () => {
     win.setMinimumSize(0, 0); await resizeWindow(win, ...size); await frame();

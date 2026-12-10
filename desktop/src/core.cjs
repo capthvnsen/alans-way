@@ -206,6 +206,18 @@ function normalizeHost(value) {
   return HOST_ALIASES[String(value).trim().toLowerCase()];
 }
 
+// Why a desktop input pinned to one machine must not run on `host` (a status
+// host: mac, windows, linux or vps); '' when it may.
+function wrongHost(args, host) {
+  const actual = normalizeHost(host);
+  for (const key of ['expect_host', 'host']) {
+    const wanted = args?.[key];
+    if (wanted === undefined || wanted === null || (actual && normalizeHost(wanted) === actual)) continue;
+    return `wrong_host: ${key} is ${JSON.stringify(wanted)} but these desktop tools act on ${host ? `${host}${actual ? ` ("${actual}")` : ''}` : 'a host that does not say which it is'}. Nothing was sent. Call workspace_computer_apps and snapshot on the intended machine before any input.`;
+  }
+  return '';
+}
+
 // A bot releases a tab with a reason when only the human can go on (a
 // CAPTCHA, a login, card details). The tab then waits for the human: bots
 // cannot claim it until the human gives it back, or until HANDBACK_MS
@@ -467,4 +479,4 @@ function hostShouldReload(mtime, started, inFlight) {
   return inFlight === 0 && Number(mtime) > Number(started);
 }
 
-module.exports = { pageReadFailure, readCapped, normalizeUrl, agentPageUrl, agentHostBarrier, faviconTarget, faviconQueue, redactTabForBot, cdpMethodError, parseRemoteUrl, isSshTarget, normalizeHost, requireActor, requireAgentRead, requireAgentClaim, takeoverDelay, reviewedHandoff, continuedOnVm, isAuthorized, sanitizeBots, retargetMissingTab, needsContinuedEpoch, hostShouldReload, errorMessage, TAB_UNRESPONSIVE_MESSAGE, tabUnresponsiveError, requireResponsiveTab, markUnresponsiveTab, clearUnresponsiveTab, evaluateForTab, followVmRemoteUrl, HANDBACK_REASONS, HANDBACK_MS, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, viewerUrl, cdpChallengeSafe };
+module.exports = { pageReadFailure, readCapped, normalizeUrl, agentPageUrl, agentHostBarrier, faviconTarget, faviconQueue, redactTabForBot, cdpMethodError, parseRemoteUrl, isSshTarget, normalizeHost, wrongHost, requireActor, requireAgentRead, requireAgentClaim, takeoverDelay, reviewedHandoff, continuedOnVm, isAuthorized, sanitizeBots, retargetMissingTab, needsContinuedEpoch, hostShouldReload, errorMessage, TAB_UNRESPONSIVE_MESSAGE, tabUnresponsiveError, requireResponsiveTab, markUnresponsiveTab, clearUnresponsiveTab, evaluateForTab, followVmRemoteUrl, HANDBACK_REASONS, HANDBACK_MS, handbackRequest, liveHandback, nextHandback, dialogAnswer, answerDialog, challengeReply, captchaHandback, captchaWatchStep, viewerUrl, cdpChallengeSafe };

@@ -72,6 +72,24 @@ app.whenReady().then(async () => {
   await waitFor(() => evaluate('document.getElementById("home-agent").title'), t => /Planning assistant/.test(t));
   assert.match(await evaluate('document.getElementById("home-agent").textContent'), /Planning assistant/, 'The visible label follows the newly selected agent.');
 
+  await invoke('onboarding-open', {});
+  await waitFor(() => evaluate('!!document.getElementById("ob-diy-host")'), Boolean);
+  assert.equal(await evaluate('workspace.getState().then(s => s.hostedSetupEnabled)'), false, 'The release switch hides hosted setup.');
+  assert.equal(await evaluate('document.getElementById("onboarding").classList.contains("hidden")'), false);
+  assert.equal(await evaluate('!!document.getElementById("ob-claim-code")'), false, 'No claim-code field is offered.');
+  const connectText = await evaluate('document.getElementById("onboarding").innerText');
+  assert.match(connectText, /Use your own server/, 'The wizard opens straight on the own-server connect step.');
+  assert.doesNotMatch(connectText, /claim|openalan\.com|hosted/i);
+  await evaluate('[...document.querySelectorAll("#onboarding .onboarding-actions button")].find(b=>b.textContent==="Back").click()');
+  await waitFor(() => evaluate('document.getElementById("onboarding").innerText.includes("Welcome to Alan’s Workspace")'), Boolean);
+  assert.equal(await evaluate('!!document.getElementById("ob-claim-code")'), false);
+  const firstText = await evaluate('document.getElementById("onboarding").innerText');
+  assert.match(firstText, /Use my own server/);
+  assert.doesNotMatch(firstText, /claim|openalan\.com|hosted/i, 'The first wizard step offers no hosted path.');
+  await invoke('onboarding-done', {});
+  await waitFor(() => evaluate('document.getElementById("onboarding").classList.contains("hidden")'), Boolean);
+  console.log('PASS: hosted setup hidden; wizard opens straight on the own-server connect step.');
+
   console.log('PASS: home names the selected agent, hands it a real page, keeps URL navigation human, focuses the address field.');
   quitFixture(server);
 }).catch(error => { console.error(error.stack); server?.close(); app.exit(1); });
