@@ -1517,8 +1517,8 @@ func validateWindowStep(_ pid: pid_t, _ step: JSON, _ selected: SelectedWindow?)
     for (x, y) in [("x", "y"), ("x2", "y2")] {
         if let px = number(step[x]), let py = number(step[y]) {
             let point = CGPoint(x: px, y: py)
-            guard selected.frame.contains(point), let hit = elementAt(pid, point),
-                  belongsToWindow(hit, selected) else {
+            guard selected.frame.contains(point) else { throw Fail("wrong_window", "That point is outside the selected window.") }
+            guard let hit = elementAt(pid, point), belongsToWindow(hit, selected) else {
                 throw Fail("stale_window", "Those coordinates do not reach the selected window.")
             }
         }

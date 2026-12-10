@@ -15,18 +15,18 @@ const { computerRoutes } = require('./computer-routes-fixture.cjs');
 
 const connector = path.join(__dirname, '../scripts/browser-mcp.cjs');
 
-async function fakeApp(t, { answers = [], driver = {} } = {}) {
+async function fakeApp(t, { answers = [], driver = {}, label = 'mac' } = {}) {
   const asked = [];
   const approval = createDesktopApproval({
     trusted: (id) => id === 'hermes',
     ask: async (name) => { asked.push(name); return answers.shift() ?? null; },
   });
-  const { route, seen } = computerRoutes(driver, { approval });
+  const { route, seen } = computerRoutes(driver, { approval, host: label });
   const host = http.createServer(async (req, res) => {
     const send = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
     if (req.headers.authorization !== 'Bearer fixture') return send(401, { error: 'Unauthorized' });
     if (req.url === '/v1/status')
-      return send(200, { host: 'mac', hosts: { mac: 'connected' }, capabilities: ['computer', 'computer-v2', 'computer-window-v1', 'computer-launch-v1', 'tabs'] });
+      return send(200, { host: label, hosts: { mac: 'connected' }, capabilities: ['computer', 'computer-v2', 'computer-window-v1', 'computer-launch-v1', 'tabs'] });
     if (!req.url.startsWith('/v1/computer/')) return send(404, { error: 'Tab not found.' });
     let raw = '';
     for await (const chunk of req) raw += chunk;
@@ -123,7 +123,7 @@ test('desktop driver errors carry recovery guidance', { timeout: 15000 }, async 
 // configured it serves this connector locally, as on a VM.
 const router = process.env.ALANS_WAY_ROUTER;
 test('through the VM router: approval, host binding and guidance reach the client', { timeout: 30000, skip: router ? false : 'set ALANS_WAY_ROUTER to workspace-router.cjs' }, async t => {
-  const app = await fakeApp(t, { answers: [null, true] });
+  const app = await fakeApp(t, { answers: [null, true], label: 'vps' });
   const { client, call } = await connect(t, process.execPath,
     [router, '--bot-id', 'grok', '--bot-name', 'Grok Bot', '--vps-script', connector, '--vps-connection', app.connection],
     { HERMES_WORKSPACE_ALLOW_DESKTOP_ACTIONS: '1', HERMES_MAC_STATE_FILE: path.join(app.dir, 'mac-state.json'), HERMES_WORKSPACE_MAC_SSH: '' });

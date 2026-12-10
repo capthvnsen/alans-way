@@ -70,7 +70,7 @@ test('trusted agents and human input are never asked', async () => {
   assert.equal(asked.length, 0);
 });
 
-test('launch and action ask before the lease and the driver; reads and menus do not ask', async () => {
+test('launch, menu and action ask before the lease and the driver; reads do not ask', async () => {
   const { approval, asked } = gate([false, true]);
   const { request, seen } = computerRoutes({}, { approval });
   assert.deepEqual(await request('/v1/computer/7/action', 'grok', 'POST'), { status: 403, body: { error: 'desktop_approval_denied', name: 'grok' } });
@@ -79,8 +79,8 @@ test('launch and action ask before the lease and the driver; reads and menus do 
   assert.equal((await request('/v1/computer/7/action', 'a', 'POST')).status, 200, 'a refusal takes no lease');
   for (const endpoint of ['apps', '7/snapshot', '7/screenshot'])
     assert.equal((await request(`/v1/computer/${endpoint}`, 'grok')).status, 200);
-  assert.equal((await request('/v1/computer/7/menu', 'grok')).status, 409, 'menus share the lease but never ask');
-  assert.equal(asked.length, 2, 'the denial held for launch, agent a was asked; reads and menus were not');
+  assert.equal((await request('/v1/computer/7/menu', 'grok')).status, 403, 'a menu read holds the lease, so it needs the same OK');
+  assert.equal(asked.length, 2, 'the denial held for launch and menu, agent a was asked; reads were not');
 });
 
 test('computer routes reject missing or oversized bot IDs before approval or driver access', async () => {

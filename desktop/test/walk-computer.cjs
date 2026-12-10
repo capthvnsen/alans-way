@@ -1,8 +1,7 @@
 'use strict';
 // Computer use walked the way a bot walks it: the real MCP connector over stdio, the app's real
 // /v1/computer routes, the real service and helper client, against a scripted desktop. Nothing here
-// touches a real screen, app or Accessibility. A test marked `todo` is a finding: it asserts what
-// should happen, so it starts passing once that is fixed.
+// touches a real screen, app or Accessibility.
 //   npm run test:walk-computer
 const childProcess = require('node:child_process');
 // computer-helper.cjs takes `spawn` when it loads, so the recorder has to be in place first.
@@ -49,7 +48,7 @@ function fixtureDesktop({ count = 0 } = {}) {
       const results = [];
       for (const step of steps) {
         if (step.ref && !elements().some((element) => element.ref === step.ref)) { results.push({ ok: false, code: 'stale_ref', error: `stale_ref: ${step.ref} is gone or changed since your snapshot.` }); break; }
-        if ([['x', 'y'], ['x2', 'y2']].some(([x, y]) => step[x] !== undefined && !inside(step[x], step[y], WINDOW))) { results.push({ ok: false, code: 'stale_window', error: 'Those coordinates do not reach the selected window.' }); break; }
+        if ([['x', 'y'], ['x2', 'y2']].some(([x, y]) => step[x] !== undefined && !inside(step[x], step[y], WINDOW))) { results.push({ ok: false, code: 'wrong_window', error: 'That point is outside the selected window.' }); break; }
         state.sent.push(step);
         const hit = step.x === undefined ? undefined : elements().find((element) => inside(step.x, step.y, element));
         results.push({ ok: true, cursorMoved: false, ...(hit ? { hit: hit.ref } : {}) });
@@ -123,7 +122,7 @@ test('surface: a host without computer use refuses every desktop tool before sen
   assert.deepEqual(w.app.log.filter((entry) => entry.url.startsWith('/v1/computer')), []);
 });
 
-test('finding: the refusal on such a host should say computer use is unavailable', { todo: true }, async (t) => {
+test('the refusal on such a host says computer use is unavailable', async (t) => {
   const w = await open(t, { capabilities: ['tabs'] });
   const reply = await w.call('apps');
   assert.doesNotMatch(reply.text, /untrusted connectors|in-process/, reply.text);
@@ -212,15 +211,16 @@ test('out-of-window coordinates are an error and nothing is sent', async (t) => 
     { action: 'drag', x: 130, y: 110, x2: 5000, y2: 110 }, { action: 'scroll', direction: 'down', x: 1, y: 1 }]) {
     const reply = await w.call('action', { pid: 7, ...step });
     assert.equal(reply.error, true, step.action);
-    assert.match(reply.text, /do not reach the selected window/);
+    assert.match(reply.text, /outside the selected window/);
   }
   assert.deepEqual(w.desktop.state.sent, []);
   assert.match((await w.call('action', { pid: 7, action: 'click', x: 'left', y: 1 })).text, /x must be a number/);
 });
 
-test('finding: the Mac helper should answer an outside point with wrong_window, as Linux does', { todo: true }, () => {
+// The behaviour itself runs in mac-computer.test.cjs (native fixture window-ref), which needs swiftc.
+test('the Mac helper answers an outside point with wrong_window, as Linux does', () => {
   const swift = require('node:fs').readFileSync(path.join(__dirname, '../scripts/mac-computer.swift'), 'utf8');
-  assert.match(swift, /wrong_window/);
+  assert.match(swift, /frame\.contains\(point\) else \{ throw Fail\("wrong_window"/);
 });
 
 test('an app that quits between snapshot and action is an error on every tool', async (t) => {
@@ -288,10 +288,11 @@ test('a missing helper is an error', async (t) => {
   for (const [name, args] of [['apps', {}], ['action', { pid: 7, action: 'key', key: 'a' }]]) assert.equal((await w.call(name, args)).error, true, name);
 });
 
-test('finding: a helper that never started should not report that the action may have run', { todo: true }, async (t) => {
+test('a helper that never started says nothing was sent', async (t) => {
   const w = await open(t, { service: helperService(t, 'ok', MISSING) });
   const reply = await w.call('action', { pid: 7, action: 'key', key: 'a' });
   assert.doesNotMatch(reply.text, /may have executed/, reply.text);
+  assert.match(reply.text, /did not start.*Nothing was sent/s);
 });
 
 test('an app that never answers ends the call at the caller deadline', async (t) => {
@@ -302,7 +303,7 @@ test('an app that never answers ends the call at the caller deadline', async (t)
   assert.match(action.text, /may have executed/);
 });
 
-test('finding: a desktop timeout should not be reported as a browser failure', { todo: true }, async (t) => {
+test('a desktop timeout is not reported as a browser failure', async (t) => {
   const w = await open(t, { hang: true });
   const reply = await w.call('action', { pid: 7, action: 'key', key: 'a' }, { 'alans-way/remainingMs': 800 });
   assert.doesNotMatch(reply.text, /browser/i, reply.text);
@@ -318,43 +319,69 @@ test('a very large tree arrives whole, keeps truncated, and then deltas as uncha
 
 // ---- honesty --------------------------------------------------------------
 
-test('finding: a batch with a failed step should be an error result', { todo: true }, async (t) => {
+test('a batch with a failed step is an error that says which step ran', async (t) => {
   const w = await open(t);
   await snapshotThen(w);
   const reply = await w.call('action', { pid: 7, action: 'batch', steps: [{ action: 'click', x: 9999, y: 9999 }] });
-  assert.match(reply.text, /do not reach/);
+  assert.match(reply.text, /outside the selected window/);
   assert.equal(reply.error, true, `isError is ${reply.error}: ${reply.text}`);
+  assert.match(reply.data.error, /^Batch failed at step 1 of 1 \(click\).*No step before it ran/s);
+  const later = await w.call('action', { pid: 7, action: 'batch', steps: [{ action: 'key', key: 'a' }, { action: 'click', x: 9999, y: 9999 }, { action: 'key', key: 'b' }] });
+  assert.equal(later.error, true);
+  assert.match(later.data.error, /^Batch failed at step 2 of 3 \(click\).*Step 1 ran; no later step ran/s);
+  assert.doesNotMatch(later.data.error, /Nothing was sent/);
+  assert.deepEqual(w.desktop.state.sent.map((step) => step.key), ['a'], 'nothing after the failed step');
 });
 
-test('finding: a failed single wait should not promise a tree it does not send', { todo: true }, async (t) => {
+test('a failed single wait does not promise a tree it does not send', async (t) => {
   const w = await open(t);
   const reply = await w.call('action', { pid: 7, action: 'wait', text: 'Saved', timeout: 100 });
   assert.equal(reply.error, true);
   assert.ok(!/tree in this reply/.test(reply.text) || /"elements"/.test(reply.text), reply.text);
 });
 
-test('finding: cmd+S should send cmd+s, not cmd+shift+s', { todo: true }, async (t) => {
+test('cmd+S sends cmd+s, not cmd+shift+s', async (t) => {
   const w = await open(t);
   await w.call('action', { pid: 7, action: 'hotkey', keys: 'cmd+S' });
   assert.deepEqual(w.desktop.state.sent[0].modifiers, ['meta']);
+  await w.call('action', { pid: 7, action: 'key', key: 'S' });
+  await w.call('action', { pid: 7, action: 'key', key: 'S', modifiers: ['meta'] });
+  await w.call('action', { pid: 7, action: 'hotkey', keys: 'cmd+shift+S' });
+  assert.deepEqual(w.desktop.state.sent.slice(1).map((step) => step.modifiers), [['shift'], ['meta'], ['shift', 'meta']]);
 });
 
-test('finding: expect_host for another machine should refuse the input', { todo: true }, async (t) => {
+test('expect_host for another machine refuses the input', async (t) => {
   const w = await open(t);
   const reply = await w.call('action', { pid: 7, action: 'key', key: 'return', expect_host: 'vm' });
   assert.deepEqual(w.desktop.state.sent, [], `sent to a mac host: ${reply.text}`);
   assert.equal(reply.error, true);
+  for (const [name, args] of [['action', { pid: 7, action: 'key', key: 'a', host: 'vm' }], ['launch', { app: 'Form', expect_host: 'vm' }], ['snapshot', { pid: 7, host: 'vm' }]])
+    assert.match((await w.call(name, args)).text, /^wrong_host: .*Nothing was sent/s, name);
+  assert.deepEqual(w.app.log.filter((entry) => entry.url.startsWith('/v1/computer')), [], 'refused before the app was asked');
+  // The app refuses too, for a client that reaches its API without this connector.
+  for (const [url, body] of [['/v1/computer/7/action', { action: 'key', key: 'a', expect_host: 'vm' }], ['/v1/computer/launch', { app: 'Form', host: 'vm' }]]) {
+    const raw = await w.as('raw')(url, 'POST', body);
+    assert.deepEqual([raw.status, raw.body.code], [409, 'wrong_host']);
+  }
+  assert.deepEqual(w.desktop.state.sent, []);
+  assert.equal((await w.call('action', { pid: 7, action: 'key', key: 'a', expect_host: 'computer', host: 'computer' })).error, false);
 });
 
-test('finding: an unknown argument such as crop should be refused, not silently dropped', { todo: true }, async (t) => {
+test('an unknown argument such as crop is refused, not silently dropped', async (t) => {
   const w = await open(t);
   const reply = await w.call('screenshot', { pid: 7, crop: { x: 0, y: 0, width: 10, height: 10 } });
   assert.equal(reply.error, true, 'the whole window came back instead');
+  assert.match(reply.text, /unknown argument "crop"; allowed: pid, windowId, maxWidth/);
+  const step = await w.call('action', { pid: 7, action: 'batch', steps: [{ action: 'key', key: 'a', expect_host: 'vm' }] });
+  assert.match(step.text, /unknown argument "expect_host" in a batch step; allowed: action, ref/);
+  const other = await w.call('action', { pid: 7, action: 'batch', windowId: 41, steps: [{ action: 'key', key: 'a', windowId: 42 }] });
+  assert.match(other.text, /unknown argument "windowId" in a batch step/);
+  assert.deepEqual(w.desktop.state.sent, []);
 });
 
 // The Linux helper's own screenshot path with its capture tools stubbed: a window hanging off the left
 // edge, on a box where only a region grab works.
-test('finding: a Linux region screenshot should report the rectangle it captured', { todo: true }, () => {
+test('a Linux region screenshot reports the rectangle it captured', () => {
   const script = `
 import base64, importlib.util, json, sys
 spec = importlib.util.spec_from_file_location('vc', sys.argv[1])
@@ -394,13 +421,13 @@ test('approval: input and launch ask first, and a denial sends nothing', async (
 
 test('approval: reads and screenshots are open to an unapproved agent by design', async (t) => {
   const w = await open(t, { answers: [] });
-  for (const name of ['apps', 'snapshot', 'screenshot', 'menu']) assert.equal((await w.call(name, name === 'apps' ? {} : { pid: 7 })).error, false, name);
+  for (const name of ['apps', 'snapshot', 'screenshot']) assert.equal((await w.call(name, name === 'apps' ? {} : { pid: 7 })).error, false, name);
   assert.deepEqual(w.asked, []);
 });
 
-test('finding: an unapproved agent reading a menu should not take the desktop lease', { todo: true }, async (t) => {
-  const w = await open(t, { answers: [false] });
-  await w.call('menu', { pid: 7 });
+test('an unapproved agent reading a menu is refused and takes no desktop lease', async (t) => {
+  const w = await open(t, { answers: [false, true] });
+  assert.match((await w.call('menu', { pid: 7 })).text, /^desktop_approval_denied: /);
   assert.equal((await w.as('second')('/v1/computer/7/menu')).status, 200, 'another agent gets desktop_busy for 20 s');
 });
 

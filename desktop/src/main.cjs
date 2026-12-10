@@ -3796,7 +3796,7 @@ function startApi() {
       return response > 0;
     },
   });
-  const computerRoutes = require('./computer-http.cjs').createComputerRoutes({ hostComputer, desktopLease, desktopApproval, nameForBot, readJson, intParam, identityFor: (req, botId) => approvalIdentity(registryFile(app.getPath('userData')), req.headers.authorization, botId, API_TOKEN) });
+  const computerRoutes = require('./computer-http.cjs').createComputerRoutes({ host: HOST_LABEL, hostComputer, desktopLease, desktopApproval, nameForBot, readJson, intParam, identityFor: (req, botId) => approvalIdentity(registryFile(app.getPath('userData')), req.headers.authorization, botId, API_TOKEN) });
   apiServer = http.createServer(async (req, res) => {
     const send = (status, data) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)); };
     // No browser-origin requests or CORS: this endpoint is for the paired native connector.

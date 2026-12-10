@@ -48,6 +48,7 @@ function permissionComputer(t, handle, fakeTimers = false, answerInit = true, na
   const children = [];
   t.mock.method(require('node:child_process'), 'spawn', () => {
     const proc = Object.assign(new EventEmitter(), {
+      pid: 1, // a child that started
       stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
       unref() {}, kill() { this.emit('close', 1); },
     });
@@ -281,7 +282,7 @@ test('key names and combos normalise to one shape', () => {
   assert.deepEqual(normalizeKey({ keys: 'ctrl+a' }), { action: 'key', key: 'a', modifiers: ['control'] });
   assert.deepEqual(normalizeKey({ key: '+', modifiers: ['Option'] }), { action: 'key', key: '+', modifiers: ['alt'] });
   assert.deepEqual(normalizeKey({ key: 'X' }), { action: 'key', key: 'x', modifiers: ['shift'] });
-  assert.deepEqual(normalizeKey({ key: 'cmd+X' }), { action: 'key', key: 'x', modifiers: ['shift', 'meta'] });
+  assert.deepEqual(normalizeKey({ key: 'cmd+X' }), { action: 'key', key: 'x', modifiers: ['meta'] });
   assert.deepEqual(normalizeKey({ key: '1' }), { action: 'key', key: '1', modifiers: [] });
   assert.deepEqual(normalizeKey({ key: 'F5' }), { action: 'key', key: 'f5', modifiers: [] });
   assert.throws(() => normalizeKey({ key: 'hyper+x' }), /Modifiers are/);

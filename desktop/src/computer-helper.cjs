@@ -101,7 +101,9 @@ function createHelper({ command, env, timeoutMs = REQUEST_TIMEOUT_MS, busyRetry 
       }, Math.ceil(remainingMs(request.timeoutMs || timeoutMs)));
       state.waiter = { id, resolve, reject, timer };
       const { timeoutMs: _ignored, ...wire } = request;
-      tracking.dispatched = true;
+      // A process that never started has no pid, so nothing reached it.
+      tracking.dispatched = Boolean(state.proc.pid);
+      tracking.helper = state;
       state.proc.stdin.write(JSON.stringify({ ...wire, id }) + '\n');
     });
   }
@@ -117,7 +119,7 @@ function createHelper({ command, env, timeoutMs = REQUEST_TIMEOUT_MS, busyRetry 
       proc.stderr.setEncoding('utf8');
       proc.stdout.on('data', (chunk) => { out += chunk; });
       proc.stderr.on('data', (chunk) => { err += chunk; });
-      proc.on('error', (error) => { clearTimeout(timer); reject(error); });
+      proc.on('error', (error) => { clearTimeout(timer); reject(proc.pid ? error : new Error(`Computer helper did not start (${error.message}).`)); });
       proc.on('close', () => {
         clearTimeout(timer);
         try { resolve(JSON.parse(out.trim().split('\n').pop() || '')); }
@@ -125,7 +127,8 @@ function createHelper({ command, env, timeoutMs = REQUEST_TIMEOUT_MS, busyRetry 
       });
       proc.stdin.on('error', () => {});
       const { timeoutMs: _ignored, ...wire } = request;
-      tracking.dispatched = true;
+      tracking.dispatched = Boolean(proc.pid);
+      tracking.helper = null;
       proc.stdin.end(JSON.stringify({ ...wire, id: 1, policy }) + '\n');
     });
   }
@@ -194,8 +197,10 @@ function createHelper({ command, env, timeoutMs = REQUEST_TIMEOUT_MS, busyRetry 
           if (child?.proc === tracking.proc) { child.die('Computer call stopped.'); child = null; }
         });
       } catch (error) {
-        if (!READ_ONLY.has(body.cmd) && tracking.dispatched)
-          error.message += ' The action may have executed. Check the app before retrying.';
+        // A persistent helper that never answered its first line never read this request either.
+        const sent = tracking.dispatched && tracking.helper?.answered !== false;
+        if (!READ_ONLY.has(body.cmd))
+          error.message += sent ? ' The action may have executed. Check the app before retrying.' : ' Nothing was sent.';
         throw error;
       }
       if (!response || response.ok === false) throw helperError(response || {});
@@ -344,7 +349,8 @@ function normalizeKey(step) {
   for (const part of parts) modifiers.add(MODIFIERS[part.toLowerCase()]);
   if (modifiers.has(undefined)) throw fail('bad_request', 'Modifiers are shift, control, alt, and meta.');
   const lower = key.toLowerCase();
-  if (key.length === 1 && key !== lower) modifiers.add('shift');
+  // A capital typed alone needs Shift; in a chord such as cmd+S it is only how the key was written.
+  if (key.length === 1 && key !== lower && !modifiers.size) modifiers.add('shift');
   const name = KEY_NAMES[lower] || (/^f([1-9]|1[0-2])$/.test(lower) ? lower : key.length === 1 ? (key === ' ' ? 'space' : lower) : null);
   if (!name) throw fail('bad_request', `Unknown key "${key}".`);
   return { action: 'key', key: name, modifiers: MODIFIER_ORDER.filter((modifier) => modifiers.has(modifier)) };
@@ -410,7 +416,7 @@ function createComputerService(driver) {
     for (;;) {
       if (tree && Array.isArray(tree.elements) && present(tree) !== step.gone) return { tree, result: { ok: true, waitedMs: Date.now() - started } };
       if (Date.now() >= until) {
-        return { tree, result: { ok: false, code: 'timeout', error: `"${step.text}" did not ${step.gone ? 'go away' : 'appear'} within ${Date.now() - started}ms; the tree in this reply is the latest.` } };
+        return { tree, result: { ok: false, code: 'timeout', error: `"${step.text}" did not ${step.gone ? 'go away' : 'appear'} within ${Date.now() - started}ms.` } };
       }
       try {
         checkCall();

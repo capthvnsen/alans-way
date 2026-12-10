@@ -935,7 +935,7 @@ def require_inside(pid, window, x, y):
             pass
     if not any(left <= x < left + width and top <= y < top + height for left, top, width, height in boxes):
         left, top, width, height = main
-        fail(f'That point is outside the app window ({left},{top} {width}x{height}), so the click would land on something else. Take a fresh snapshot and aim inside the window.', 'wrong_window')
+        fail(f'That point is outside the app window ({left},{top} {width}x{height}), so the input would land on something else. Take a fresh snapshot and aim inside the window.', 'wrong_window')
 
 
 def step_pixel(bus, target, argv):
@@ -943,7 +943,10 @@ def step_pixel(bus, target, argv):
         refuse_password_focus(bus, target)
     window = activate(target.pid)
     if window and argv[0] == 'mousemove':
-        require_inside(target.pid, window, int(argv[2]), int(argv[3]))
+        # Every point the pointer is sent to, a drag's middle and end too, before the button goes down.
+        for at, part in enumerate(argv):
+            if part == 'mousemove':
+                require_inside(target.pid, window, int(argv[at + 2]), int(argv[at + 3]))
     try:
         type_text(argv[-1]) if argv[0] == 'type' else send_xdotool(argv)
     except Fail:
@@ -1384,6 +1387,8 @@ def ffmpeg_capture(box, cap):
 
 
 def capture(wid, cap, geo):
+    """(jpeg, size, box): box is the screen rectangle a region grab took, None when the window itself was read."""
+    box = None
     data = magick_capture(wid, cap)
     if not jpeg_size(data or b''):
         data = xwd_capture(wid, cap)
@@ -1405,7 +1410,7 @@ def capture(wid, cap, geo):
             fail('No screenshot tool is installed (looked for import, xwd, scrot, and ffmpeg).',
                  'unsupported_action')
         fail('Could not capture that window.')
-    return data, size
+    return data, size, box
 
 
 def clamp_box(geo, screen):
@@ -1453,9 +1458,8 @@ def cmd_shot(req):
     if not window:
         fail('That app has no window to capture.', 'no_window')
     wid, geo = window
-    data, (width, height) = capture(wid, cap, geo)
-    return shot_reply(data, width, height, float(geo.get('X', '0')), float(geo.get('Y', '0')),
-                      float(geo.get('WIDTH', '0')), float(geo.get('HEIGHT', '0')))
+    data, (width, height), box = capture(wid, cap, geo)
+    return shot_reply(data, width, height, *(box or [float(geo.get(key, '0')) for key in ('X', 'Y', 'WIDTH', 'HEIGHT')]))
 
 
 def agent_shot(pid, cap):
@@ -1477,9 +1481,9 @@ def agent_shot(pid, cap):
     if data and jpeg_size(data):
         width, height = jpeg_size(data)
     else:
-        # the fallback grabs the whole window, so its geometry is the unclamped one
-        data, (width, height) = capture(wid, cap, geo)
-        box = full
+        # reading the window itself covers all of it; a region grab only what it grabbed
+        data, (width, height), region = capture(wid, cap, geo)
+        box = region or full
     return shot_reply(data, width, height, *box)
 
 
@@ -1616,8 +1620,12 @@ def cmd_selftest(req):
         check(codes(cmd_act({'pid': 0, 'steps': [{'action': 'click', **outside}], 'settleMs': 0})) == ['ok'], 'the whole screen has no window to bind to')
         windows.append(('43', popup))
         del sent[:]
-        check(codes(cmd_act({'pid': 9, 'steps': [{'action': 'click', 'x': 520, 'y': 520}, {'action': 'drag', 'x': 549, 'y': 500, 'x2': 5, 'y2': 5}], 'settleMs': 0})) == ['ok', 'ok'],
+        check(codes(cmd_act({'pid': 9, 'steps': [{'action': 'click', 'x': 520, 'y': 520}, {'action': 'drag', 'x': 549, 'y': 500, 'x2': 500, 'y2': 549}], 'settleMs': 0})) == ['ok', 'ok'],
               'a point outside the main window but inside another window of the same pid is allowed')
+        for path in ({'x': 5, 'y': 5, 'x2': 900, 'y2': 900}, {'x': 549, 'y': 500, 'x2': 5, 'y2': 5}):  # the end, then only the middle, leaves
+            del sent[:]
+            reply = cmd_act({'pid': 9, 'steps': [{'action': 'drag', **path}], 'settleMs': 0})
+            check(codes(reply) == ['wrong_window'] and not [a for a in sent if a[0] == 'mousemove'], 'a drag that leaves the app is refused before the button goes down')
         reply = cmd_act({'pid': 9, 'steps': [{'action': 'click', 'x': 550, 'y': 500}], 'settleMs': 0})
         check(codes(reply) == ['wrong_window'] and '(0,0 100x100)' in reply['results'][0]['error'], 'a point inside no window of the pid is still refused, naming the main window')
         windows.pop()
@@ -1838,7 +1846,7 @@ def cmd_selftest(req):
     restore = stubbed(True, grab=lambda box, cap: grabbed.append((box, cap)) or fake_jpeg,
                       best_window=lambda pid: ('42', {'X': '-5', 'Y': '10', 'WIDTH': '800', 'HEIGHT': '600'}),
                       xdotool=lambda *args: '1920 1080\n', resolve_app=lambda pid: None, ensure_display=lambda: displays.append(1),
-                      capture=lambda wid, cap, geo: (fake_jpeg, (32, 16)), pid_alive=lambda pid: True)
+                      capture=lambda wid, cap, geo: (fake_jpeg, (32, 16), None), pid_alive=lambda pid: True)
     try:
         whole = cmd_shot({'pid': 0, 'maxWidth': 640})
         check(grabbed[-1] == ((0, 0, 1920, 1080), 640) and (whole['windowX'], whole['windowY'], whole['windowWidth'], whole['windowHeight'])

@@ -1,7 +1,9 @@
 'use strict';
 const { calls, context, READ_BUDGET_MS } = require('./call-budget.cjs');
+const { wrongHost } = require('./core.cjs');
 
-function createComputerRoutes({ hostComputer, desktopLease, desktopApproval, nameForBot, readJson, intParam, identityFor }) {
+function createComputerRoutes({ hostComputer, desktopLease, desktopApproval, nameForBot, readJson, intParam, identityFor, host }) {
+  const misdirected = (body) => { const error = wrongHost(body, host); return error && { error, code: 'wrong_host' }; };
   return async (req, res, url, botId, send) => {
     const computerMatch = /^\/v1\/computer\/(apps|launch|\d{1,10})(?:\/(snapshot|screenshot|action|menu))?$/.exec(url.pathname);
     if (!computerMatch) return false;
@@ -21,6 +23,8 @@ function createComputerRoutes({ hostComputer, desktopLease, desktopApproval, nam
         if (computerMatch[2] || req.method !== 'POST') return send(405, { error: 'Use POST /v1/computer/launch.' });
         if (!hostComputer.launch) return send(400, { error: 'Opening an app by name is only supported on Mac.' });
         const body = await readJson(req);
+        const elsewhere = misdirected(body);
+        if (elsewhere) return send(409, elsewhere);
         const refused = await desktopApproval?.check(botId, agentName, identity);
         if (refused) return send(403, refused);
         const busy = desktopLease?.take(botId, agentName);
@@ -36,6 +40,9 @@ function createComputerRoutes({ hostComputer, desktopLease, desktopApproval, nam
         return send(200, await hostComputer.screenshot(pid, intParam(url, 'maxWidth', 1, 10000), { windowId: intParam(url, 'windowId', 1, 0xffffffff), bot: botId }));
       if (req.method === 'GET' && computerMatch[2] === 'menu') {
         let menuPath; try { menuPath = JSON.parse(url.searchParams.get('path') || '[]'); } catch { throw Object.assign(new Error('path must be a JSON array of menu titles.'), { status: 400 }); }
+        // Reading a menu holds the desktop lease, so it needs the same OK as input.
+        const refused = await desktopApproval?.check(botId, agentName, identity);
+        if (refused) return send(403, refused);
         const busy = desktopLease?.take(botId, agentName);
         if (busy) return send(409, busy);
         try { return send(200, await hostComputer.menu(pid, menuPath)); }
@@ -43,6 +50,8 @@ function createComputerRoutes({ hostComputer, desktopLease, desktopApproval, nam
       }
       if (req.method === 'POST' && computerMatch[2] === 'action') {
         const body = await readJson(req);
+        const elsewhere = misdirected(body);
+        if (elsewhere) return send(409, elsewhere);
         const refused = await desktopApproval?.check(botId, agentName, identity);
         if (refused) return send(403, refused);
         const busy = desktopLease?.take(botId, agentName);

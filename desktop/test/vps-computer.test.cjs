@@ -60,8 +60,8 @@ spec = importlib.util.spec_from_file_location('vc', sys.argv[1])
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 try:
-    data, size = m.capture(sys.argv[2], int(sys.argv[3]), json.loads(sys.argv[4]))
-    print(json.dumps({'ok': True, 'size': list(size), 'head': data[:2].hex()}))
+    data, size, box = m.capture(sys.argv[2], int(sys.argv[3]), json.loads(sys.argv[4]))
+    print(json.dumps({'ok': True, 'size': list(size), 'head': data[:2].hex(), 'box': box}))
 except Exception as exc:
     print(json.dumps({'ok': False, 'error': str(exc), 'code': getattr(exc, 'code', 'crash')}))
 `;
@@ -116,6 +116,7 @@ test('capture clamps the grab rectangle to the display for region tools', () => 
   assert.equal(reply.ok, true, reply.error);
   const marker = fs.readFileSync(path.join(dir, 'marker'), 'utf8');
   assert.match(marker, /scrot -a 650,20,50,400/, `the box was pulled inside the screen: ${marker}`);
+  assert.deepEqual(reply.box, [650, 20, 50, 400], 'the rectangle reported is the one grabbed');
 });
 
 test('capture falls back to xwd plus netpbm, scaling wide windows', () => {
