@@ -25,6 +25,7 @@ let remoteTab = { id: 'vm-sign-in', botId: '4242', host: 'vps', controller: 'hum
 const remoteTabs = new Map([[remoteTab.id, remoteTab]]), activationGates = new Map();
 const vpsModule = require('../src/vps-browser.cjs');
 vpsModule.createVpsBrowser = () => ({ request: async (route, method, body, options) => {
+  if (route === '/v1/mirror/continued' && method === 'GET') return { bots: {} };
   if (route === '/v1/tabs' && method === 'GET') return { tabs: [...remoteTabs.values()] };
   if (route === '/v1/tabs' && method === 'POST') return remoteTabs.get(body.fixtureId || remoteTab.id);
   const id = route.split('/')[3];

@@ -97,12 +97,20 @@ if (typeof electron === 'string') {
       return { status: response.status, data: await response.json() };
     };
     if (phase === 'restore') {
-      const restored = await waitFor(state, s => s.tabs.some(t => t.url.endsWith('/restore.pdf')));
+      // The active web tab restores non-deferred: its URL is about:blank until
+      // the fresh load commits, so wait for the provenance URL itself rather
+      // than reading whichever snapshot first shows restore.pdf.
+      const restored = await waitFor(state, s => s.tabs.some(t => t.url.endsWith('/restore.pdf')) && s.tabs.some(t => t.url === 'https://pdf-provenance.invalid/') ? s : undefined);
       const pdfTab = restored.tabs.find(t => t.url.endsWith('/restore.pdf'));
       await viewerOf(tabContents(pdfTab.url)[0]);
       check('PDF restored after actual restart', pdfTab.controller, 'human');
       check('invalid restored PDF discarded', await hasFile('fake.pdf'), false);
       const retained = restored.tabs.find(t => t.url === 'https://pdf-provenance.invalid/');
+      if (retained?.localPdf !== true) {
+        const describe = st => st.tabs.map(t => ({ url: t.url, localPdf: t.localPdf, controller: t.controller }));
+        console.error(`PROVENANCE MISMATCH at-first-state: ${JSON.stringify(describe(restored))}`);
+        console.error(`PROVENANCE MISMATCH current-state: ${JSON.stringify(describe(await state()))}`);
+      }
       check('navigated local PDF restores human provenance', retained?.localPdf, true);
       check('restored local PDF cannot be granted', await command('grant-tab', { id: retained.id, botId: '123' }).then(() => true, () => false), false);
       check('restored local PDF cannot change controller', await command('control', { id: retained.id, controller: 'agent' }).then(() => true, () => false), false);
@@ -222,6 +230,11 @@ if (typeof electron === 'string') {
     await human.loadURL(base);
     for (const [id, button, modifiers] of [['middle', 'middle', []], ['meta', 'left', [process.platform === 'darwin' ? 'meta' : 'control']]]) {
       await command('activate', { id: humanId }); app.focus({ steal: true }); win.focus(); human.focus();
+      if (process.env.HERMES_WORKSPACE_TEST_HIDDEN === '1') {
+        // Native focus cannot exist in a never-shown window; emulate the renderer focus input needs.
+        if (!human.debugger.isAttached()) human.debugger.attach('1.3');
+        await human.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+      }
       await waitFor(() => human.executeJavaScript('document.hasFocus()'));
       await human.capturePage();
       const point = await human.executeJavaScript(`(()=>{const r=document.querySelector('#${id}').getBoundingClientRect();return {x:Math.round(r.x+20), y:Math.round(r.y+10)}})()`);
@@ -256,7 +269,9 @@ if (typeof electron === 'string') {
     const nativeDrop = async (target, name, { element = 'document.documentElement', frame = target } = {}) => {
       // Activation reparents a view. Wait for its compositor frame before
       // Chromium hit-tests the drag, especially for the viewer's child frame.
-      await target.capturePage();
+      // A hidden-runner background view can have no viz surface to capture; the drag
+      // itself is still the signal being exercised, so only propagate capture failures elsewhere.
+      await target.capturePage().catch(error => { if (process.env.HERMES_WORKSPACE_TEST_HIDDEN !== '1' || !/UnknownVizError/.test(String(error?.message || error))) throw error; });
       const point = await dropPoint(frame, element);
       const wasAttached = target.debugger.isAttached();
       if (!wasAttached) target.debugger.attach('1.3');

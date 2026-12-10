@@ -49,7 +49,18 @@ if (!process.versions.electron) {
   const { app, BrowserWindow, Notification, webContents, session } = require('electron');
   const { prepareFixture, quitFixture } = require('./electron-fixture.cjs');
   const profile = process.env.HERMES_TEST_PROFILE, phase = process.env.GATEWAY_PHASE;
-  prepareFixture(profile);
+  const telegramBody = `<!doctype html><title>Telegram fixture</title><div id="MiddleColumn"></div><script>
+    let fixtureComposerWidth = 200;
+    const renderTelegramFixture = () => {
+      fixtureComposerWidth = fixtureComposerWidth === 200 ? 214 : 200;
+      const peerId = location.hash.slice(1).split('_')[0];
+      document.querySelector('#MiddleColumn').innerHTML = '<div class="MiddleHeader"><span data-peer-id="' + peerId + '"></span></div><div class="Composer"><div id="editable-message-text" contenteditable="true" style="width:' + fixtureComposerWidth + 'px;height:24px"></div></div>';
+    };
+    addEventListener('hashchange', renderTelegramFixture);
+    setInterval(renderTelegramFixture, 350);
+    renderTelegramFixture();
+  </script>`;
+  prepareFixture(profile, { telegramBody });
   const prefsFile = path.join(profile, 'preferences.json');
   if (phase === '1') fs.writeFileSync(prefsFile, JSON.stringify({ onboarded: true, preview: false, hermesWebappUrl: process.env.WEBAPP_URL,
     bots: [{ id: '1001', isBot: true, name: 'Alan', username: 'alan_bot' }, { id: '1002', isBot: true, name: 'Scout Research Assistant', unread: 3 }], selectedBotId: '1001' }));
@@ -143,6 +154,10 @@ if (!process.versions.electron) {
       await until(() => has(`#native-pane .nc-menu-item[data-id="${id}"]`), `menu item ${title}`);
       await run(`document.querySelector('#native-pane .nc-menu-item[data-id="${id}"]').click()`);
       await until(async () => (await native()).activeId === id, `active ${title}`);
+      // native:get answers from the main process before the coalesced renderer update arrives.
+      // A second menu click in that gap still sees the old conversation and no-ops, so wait for
+      // the user-visible switcher before treating the click as complete.
+      await until(async () => (await run(`document.querySelector('#native-pane .nc-switch-title').textContent`)) === title, `rendered ${title}`);
       return id;
     };
 
@@ -199,6 +214,7 @@ if (!process.versions.electron) {
       const webappView = await until(() => webContents.getAllWebContents().find((c) => c.session === session.fromPartition('persist:hermes-webapp') && !c.isDestroyed()), 'webapp view');
       const telegramView = webContents.getAllWebContents().find((c) => c.session === session.fromPartition('persist:telegram'));
       await until(() => !webappView.isLoading() && webappView.getURL().startsWith(process.env.WEBAPP_URL), 'webapp page');
+      await until(() => !telegramView.isLoading() && telegramView.getURL().startsWith('https://web.telegram.org/'), 'Telegram fixture page');
       await webappView.executeJavaScript('window.kept = "webapp"');
       await telegramView.executeJavaScript('window.kept = "telegram"');
 
@@ -263,19 +279,25 @@ if (!process.versions.electron) {
       await type('half-written thought');
       await userScrollTo(4000);
       await sleep(150);
-      const anchor = await topRow(), sameView = (back) => back[0] === anchor[0] && Math.abs(back[1] - anchor[1]) < 4;
+      const anchor = await topRow(), sameView = (back) => !!back && back[0] === anchor[0] && Math.abs(back[1] - anchor[1]) < 4;
+      // Native chat reseats the anchor as content-visibility rows paint, for a bounded five seconds.
+      // A fixed sleep reads that intentional transition as a failure on a busy runner; wait for the anchor itself.
+      const waitForSameView = async (why) => {
+        let back;
+        await until(async () => sameView((back = await topRow())), why, 7000).catch((error) => {
+          assert.fail(`${why} (${anchor} vs ${back})`);
+        });
+      };
       assert.ok(await scrollTop() > 1000 && !(await atBottom()), 'scrolled into the thread');
       await go('1002', 'hermes-desktop');
       await go('1001', 'native');
-      await sleep(150);
       assert.equal(await draft(), 'half-written thought', 'draft kept');
       // The message at the top of the view, not scrollTop: rows above it may paint at full height meanwhile.
-      assert.ok(sameView(await topRow()), `scroll restored (${anchor} vs ${await topRow()})`);
+      await waitForSameView('scroll restored');
       await openSession('pong: CLARIFY please');
       await openSession('seed 1k');
-      await sleep(150);
       assert.equal(await draft(), 'half-written thought', 'draft kept per conversation');
-      assert.ok(sameView(await topRow()), `scroll restored per conversation (${anchor} vs ${await topRow()})`);
+      await waitForSameView('scroll restored per conversation');
       // Wheel up through never-painted rows in steps. Browser scroll anchoring must keep the same
       // row at the top while the rows above it expand; the view must not jump on its own.
       let upward = 0;
@@ -290,17 +312,18 @@ if (!process.versions.electron) {
       }
       assert.ok(upward >= 2000, `scrolled up through history (${upward}px)`);
       await userScrollToBottom();
-      await sleep(150);
-      assert.ok(await atBottom(), 'pinned to the bottom');
+      await until(atBottom, 'pinned to the bottom');
       await go('1002', 'hermes-desktop');
       await go('1001', 'native');
-      await sleep(150);
-      assert.ok(await atBottom(), 'pinned stays pinned');
+      await until(atBottom, 'pinned stays pinned');
 
       // A slow turn keeps streaming while another bot is open; finishing there marks A unread.
       await streamDelay(1500);
       await type('hello world', true);
       await until(async () => (await native()).run, 'turn started');
+      // native:get is the main-process truth; the renderer's coalesced state can lag it.
+      // Wait for the user-visible running controls before pressing Enter in that renderer.
+      await until(() => run(`!document.querySelector('#native-pane .nc-stop').classList.contains('hidden')`), 'reply controls shown');
       // Enter while the reply streams sends nothing, keeps the draft and says why.
       await type('typed ahead', true);
       await until(() => run(`!document.querySelector('#native-pane .nc-hint').classList.contains('hidden')`), 'hint shown');

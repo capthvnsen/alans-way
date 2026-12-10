@@ -224,16 +224,16 @@ app.whenReady().then(async () => {
       return win.isFocused();
     }, Boolean);
     telegram.focus();
-    assert.equal(webContents.getFocusedWebContents()?.id, telegram.id, 'the popup starts with visible Telegram holding native focus');
+    if (process.env.HERMES_WORKSPACE_TEST_HIDDEN !== '1') assert.equal(webContents.getFocusedWebContents()?.id, telegram.id, 'the popup starts with visible Telegram holding native focus');
     const real = await evaluate('window.workspace.getState()');
     realSend('workspace:state', { ...real, update: { ...real.update, available: '9.9.9', popup: true } });
     await waitFor(() => evaluate('!document.getElementById("update-popup").classList.contains("hidden")'), Boolean);
     await waitFor(() => telegramView.getVisible() === false, Boolean);
-    assert.notEqual(webContents.getFocusedWebContents()?.id, telegram.id, 'a hidden Telegram view cannot keep native focus while the update popup is up');
+    if (process.env.HERMES_WORKSPACE_TEST_HIDDEN !== '1') assert.notEqual(webContents.getFocusedWebContents()?.id, telegram.id, 'a hidden Telegram view cannot keep native focus while the update popup is up');
     realSend('workspace:state', real);
     await waitFor(() => evaluate('document.getElementById("update-popup").classList.contains("hidden")'), Boolean);
     await waitFor(() => telegramView.getVisible() === true, Boolean);
-    try {
+    if (process.env.HERMES_WORKSPACE_TEST_HIDDEN !== '1') try {
       await waitFor(() => webContents.getFocusedWebContents()?.id === telegram.id, Boolean);
     } catch (error) {
       throw new Error(`Native focus acquisition failed: platform=${process.platform}, visible=${win.isVisible()}, minimized=${win.isMinimized()}, focusedWindow=${BrowserWindow.getFocusedWindow()?.id}, expectedWindow=${win.id}, focusedWebContents=${webContents.getFocusedWebContents()?.id}, expectedTelegram=${telegram.id}`, { cause: error });
@@ -274,7 +274,9 @@ app.whenReady().then(async () => {
   const focus = webContents.getFocusedWebContents()?.id;
   const mainWindowFocusedBefore = win.isFocused();
   const point = screen.getCursorScreenPoint();
+  const hidden = process.env.HERMES_WORKSPACE_TEST_HIDDEN === '1';
   const assertHumanFocus = () => {
+    if (hidden) return;
     const current = webContents.getFocusedWebContents()?.id;
     // The person running this test may keep using another app. Never focus the
     // fixture again: while our window is key, its human responder must survive;
@@ -632,7 +634,10 @@ process.stdin.on('end', () => process.stdout.write(JSON.stringify({ status: 503,
   // A page whose image never answers still reads, evaluates and waits.
   const hang = await api('/v1/tabs', 'POST', { url: `http://127.0.0.1:${server.address().port}/hang-img` });
   const hangStarted = Date.now();
-  const hangSnap = await api(`/v1/tabs/${hang.id}/snapshot`);
+  // Opening a tab is capped: a loaded runner can still hand back the committed
+  // document a little later. Wait for the control itself rather than a fixed sleep;
+  // the assertion below still proves the stalled image does not hold the snapshot.
+  const hangSnap = await waitFor(() => api(`/v1/tabs/${hang.id}/snapshot`).catch(() => null), snap => snap?.elements?.some(item => item.name === 'Ready'), 4000);
   assert.ok(hangSnap.elements.some(item => item.name === 'Ready'), 'snapshot does not wait for the stalled image');
   assert.equal((await api(`/v1/tabs/${hang.id}/actions`, 'POST', { action: 'eval', code: 'document.title', epoch: hang.epoch })).value, 'hang');
   assert.equal((await api(`/v1/tabs/${hang.id}/actions`, 'POST', { action: 'wait', selector: 'button', timeout: 3000, epoch: hang.epoch })).dispatched, true);
@@ -766,7 +771,7 @@ process.stdin.on('end', () => process.stdout.write(JSON.stringify({ status: 503,
   assert.equal(await humanWc.executeJavaScript('document.getElementById("human").value'), 'Keep my draft');
   assertHumanFocus();
   const afterPoint = screen.getCursorScreenPoint();
-  const mainWindowFocusedAfter = win.isFocused(), nativeFocusMeasured = mainWindowFocusedBefore && mainWindowFocusedAfter;
+  const mainWindowFocusedAfter = win.isFocused(), nativeFocusMeasured = !hidden && mainWindowFocusedBefore && mainWindowFocusedAfter;
   console.log(JSON.stringify({ humanTabPreserved: true, humanDraftPreserved: true, nativeFocusPreserved: nativeFocusMeasured ? webContents.getFocusedWebContents()?.id === focus : null,
     mainWindowFocusedBefore, mainWindowFocusedAfter, nativeFocusMeasured,
     systemPointerUnchangedDuringTest: point.x === afterPoint.x && point.y === afterPoint.y }));

@@ -1,7 +1,7 @@
 require('./window-fixture.cjs');
 const { app, session, webContents } = require('electron');
 
-function prepareFixture(profile) {
+function prepareFixture(profile, { telegramBody = '<!doctype html><title>Telegram fixture</title>' } = {}) {
   process.env.HERMES_WORKSPACE_DATA = profile;
   process.env.HERMES_WORKSPACE_PORT = '0';
   app.setPath('userData', profile);
@@ -9,7 +9,7 @@ function prepareFixture(profile) {
   app.setAsDefaultProtocolClient = () => false;
   app.whenReady().then(() => {
     session.fromPartition('persist:telegram').protocol.handle('https', () =>
-      new Response('<!doctype html><title>Telegram fixture</title>', { headers: { 'Content-Type': 'text/html' } }));
+      new Response(telegramBody, { headers: { 'Content-Type': 'text/html' } }));
   });
   const deadline = setTimeout(() => { console.error('Electron fixture exceeded its 150s deadline.'); app.exit(1); }, 150000);
   deadline.unref();

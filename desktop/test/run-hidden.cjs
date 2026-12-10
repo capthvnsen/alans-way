@@ -10,11 +10,8 @@ const desktop = path.resolve(__dirname, '..');
 // Suites whose point is real OS focus, real visibility, or a human at the keyboard cannot be judged without a screen,
 // and one that needs a real hermes process, which an agent must not start.
 const NEEDS_SCREEN = {
-  'test:desktop': 'asserts native window focus',
   'test:keyboard-navigation': 'asserts native focus order',
   'test:shortcut-reference': 'asserts native focus and menu accelerators',
-  'test:recorder': 'asserts the tab view took native focus',
-  'test:pdf-viewer': 'asserts document.hasFocus() after native focus',
   'test:browser-reliability': 'opens a visible human window by design',
   'test:live': 'is the visible suite set',
   'test:native-hermes': 'starts a real hermes process',

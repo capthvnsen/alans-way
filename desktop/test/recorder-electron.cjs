@@ -66,14 +66,29 @@ app.whenReady().then(async () => {
   // app in the background (or a sheet just closed) does not have, so check both.
   const ready = async (contents) => {
     await waitFor(() => contents.executeJavaScript('document.visibilityState === "visible" && innerWidth > 0').catch(() => false), Boolean);
-    for (let attempt = 0; attempt < 20 && !contents.isFocused(); attempt++) { app.focus({ steal: true }); win.focus(); contents.focus(); await pause(100); }
-    assert.ok(contents.isFocused(), 'the tab view never took native focus');
+    // Hidden mode cannot take native focus, but WebContents.focus() still moves Chromium DOM focus;
+    // document.hasFocus() is the precondition the synthetic click and key input actually need.
+    const hidden = process.env.HERMES_WORKSPACE_TEST_HIDDEN === '1';
+    const inputFocused = () => contents.executeJavaScript('document.hasFocus()').catch(() => false);
+    for (let attempt = 0; attempt < 20 && !(hidden ? await inputFocused() : contents.isFocused()); attempt++) { app.focus({ steal: true }); win.focus(); contents.focus(); await pause(100); }
+    assert.ok(hidden ? await inputFocused() : contents.isFocused(), 'the tab view never took native focus');
   };
   const click = async (selector, contents = pageWc) => {
     await ready(contents);
     const { x, y } = await contents.executeJavaScript(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`);
-    contents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
-    contents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+    if (process.env.HERMES_WORKSPACE_TEST_HIDDEN === '1') {
+      // A never-shown native window cannot make an HTTP renderer key. Focus emulation is the
+      // hidden-mode stand-in for that native state; CDP input then creates trusted mouse events.
+      if (!contents.debugger.isAttached()) contents.debugger.attach('1.3');
+      await contents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+      await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0, pointerType: 'mouse' });
+      for (const type of ['mousePressed', 'mouseReleased']) {
+        await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1, pointerType: 'mouse' });
+      }
+    } else {
+      contents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
+      contents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+    }
     await pause(150);
   };
   const type = async (selector, text, contents = pageWc) => {

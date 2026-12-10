@@ -2,7 +2,7 @@ require('./window-fixture.cjs');
 // Run: ./node_modules/.bin/electron test/agent-input-electron.cjs
 // Uses a fresh temporary Electron profile, hidden windows and localhost only.
 // Add --visible to watch the test fixture without activating its window.
-const { app, BrowserWindow, WebContentsView, webContents } = require('electron');
+const { app, BrowserWindow, WebContentsView, webContents, session } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -249,7 +249,11 @@ app.whenReady().then(async () => {
   assert.equal(await value(view.webContents, '!!document.getElementById("hermes-workspace-agent-cursor")'), false);
   await assert.rejects(agent.perform(tab, { action: 'click', epoch: 1, ref: 'e2' }, 'fixture-agent'), /human_has_control/);
   console.log('PASS: hidden and visible tab CDP replacement typing, clearing, click, Enter, offscreen submit by ref/selector, real pointer movement/cursor, scrolling, native shortcut isolation, takeover, and unchanged human draft/selection/native focus.');
-}).catch(error => { console.error(error.stack); process.exitCode = 1; }).finally(() => {
+}).catch(error => { console.error(error.stack); process.exitCode = 1; }).finally(async () => {
+  // Chromium otherwise keeps flushing this throwaway profile after quit, recreating files the quit handler has removed.
+  await session.defaultSession.clearCache();
+  await session.defaultSession.clearStorageData();
+  await session.defaultSession.cookies.flushStore();
   // The view is never closed with its window and keeps a CDP debugger attached; app.exit() alone has left the process
   // alive after the last PASS until CI killed the step. quitFixture detaches and destroys it first (and caps teardown).
   app.once('will-quit', () => app.exit(process.exitCode || 0));
