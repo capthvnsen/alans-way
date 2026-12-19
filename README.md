@@ -1,5 +1,8 @@
 # Open Alan
 
+> [!IMPORTANT]
+> **This project is no longer maintained (December 2026).** Nightly builds have stopped, and no fixes or security updates are planned. The code and past releases stay here for anyone who wants them.
+
 Four products for working with your agents across your computer and a VM. Install the parts you need; Hermes is required for the Hermes plugin, not for every MCP client.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
